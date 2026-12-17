@@ -1267,3 +1267,33 @@ table.hm-table .num { text-align: right; padding-left: 16px; }
 .pf-vs .pf-sub { white-space: nowrap; }
 .pf-metric-sub { font-size: 13px; margin-top: 2px; opacity: 0.85; }
 .pf-metric-sub.up { color: var(--green); } .pf-metric-sub.down { color: var(--red); }
+
+/* Portfolio: five summary cards, value history, orders, phone fit */
+.pf-metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 900px) { .pf-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pf-metrics > .pf-metric:first-child { grid-column: 1 / -1; } }
+.pf-lot-acct { display: none; }
+@media (max-width: 600px) {
+  .pf-table:not(.pf-ord-table) th:nth-child(2), .pf-table:not(.pf-ord-table) td:nth-child(2) { display: none; }
+  .pf-lot-label { text-align: left; }
+  .pf-lot-acct { display: block; font-size: 11px; color: var(--text-2); white-space: nowrap; }
+}
+.pf-hist-wrap { position: relative; margin-top: 8px; }
+.pf-hist-plot { width: 100%; min-height: 180px; }
+.pf-hist-plot svg { display: block; touch-action: pan-y; }
+.pf-axis { font-family: var(--mono); font-size: 11px; fill: var(--text-2); }
+.pf-hist-tip { position: absolute; top: 0; padding: 3px 8px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border-hi); font-size: 12px; pointer-events: none; white-space: nowrap; }
+.pf-hist-chg { font-size: 13px; }
+.pf-hist-chg.up { color: var(--green); } .pf-hist-chg.down { color: var(--red); }
+.pf-orders .pf-head { margin-bottom: 12px; }
+.pf-orders .pf-head .section-label { margin-bottom: 0; }
+.pf-ord-table tbody tr { cursor: default; }
+.pf-ord-table td { white-space: nowrap; }
+.pf-ord-sym { font-weight: 600; }
+.pf-side { display: inline-block; border-radius: 4px; padding: 2px 8px; font-size: 11px; font-weight: 600; background: var(--surface); color: var(--text-2); }
+.pf-side.buy { background: var(--green-dim); color: var(--green); }
+.pf-side.sell { background: var(--red-dim); color: var(--red); }
+.pf-ord-status { font-size: 12px; color: var(--yellow); }
+.pf-ord-empty { padding: 8px 0; font-size: 13px; }
+.hm-orders { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); margin-top: 10px; }
+.hm-orders:empty { display: none; }
+.hm-orders .hm-dot.on { background: var(--yellow); box-shadow: none; }

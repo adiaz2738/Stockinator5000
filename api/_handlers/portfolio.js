@@ -8,6 +8,9 @@ import { parsePositionsCsv } from '../_portfolio.js';
 // into Fidelity from other brokers). Read-only; nothing here places orders.
 //   GET    /api/portfolio                         everything the page needs (accounts, quotes, buy-below prices)
 //   GET    /api/portfolio?action=costs        average cost per ticker across all accounts (for the chart's cost line)
+//   GET    /api/portfolio?action=orders       Schwab open orders and fills from the last 30 days (read-only)
+//   GET    /api/portfolio?action=history      daily total-value snapshots (oldest first)
+//   POST   /api/portfolio?action=snapshot { total, invested, cash }  save today's total (one row per New York date; latest wins)
 //   POST   /api/portfolio  { csv }                import a positions file (each account in it replaces its old snapshot)
 //   POST   /api/portfolio?action=label  { key, label }          rename an account (imported, or Schwab "schwab:1234"); blank resets
 //   POST   /api/portfolio?action=cash   { key, cash }           correct an imported account's cash (the next upload replaces it)
@@ -45,7 +48,84 @@ async function ensureTables() {
   await sql`ALTER TABLE portfolio_settings ADD COLUMN IF NOT EXISTS cost_map JSONB NOT NULL DEFAULT '{}'::jsonb`;
   // Names for Schwab accounts (Schwab's API only says CASH or MARGIN, not that an account is a Roth IRA): "schwab:1234" -> name
   await sql`ALTER TABLE portfolio_settings ADD COLUMN IF NOT EXISTS label_map JSONB NOT NULL DEFAULT '{}'::jsonb`;
+  // One total per day, written by the browser from the same numbers the page shows (Home or Portfolio, all accounts)
+  await sql`
+    CREATE TABLE IF NOT EXISTS portfolio_snapshots (
+      user_id    TEXT NOT NULL DEFAULT 'local',
+      day        DATE NOT NULL,
+      total      NUMERIC NOT NULL,
+      invested   NUMERIC,
+      cash       NUMERIC,
+      updated_at TIMESTAMPTZ DEFAULT NOW(),
+      PRIMARY KEY (user_id, day)
+    )
+  `;
 }
+
+// ---------- Orders (Schwab, read-only) ----------
+const DAY = 86400000;
+const FILL_DAYS = 30;
+const OPEN_STATUSES = new Set(['WORKING', 'PENDING_ACTIVATION', 'QUEUED', 'ACCEPTED', 'NEW', 'AWAITING_PARENT_ORDER', 'AWAITING_CONDITION',
+  'AWAITING_STOP_CONDITION', 'AWAITING_MANUAL_REVIEW', 'AWAITING_UR_OUT', 'AWAITING_RELEASE_TIME', 'PENDING_ACKNOWLEDGEMENT', 'PENDING_REPLACE', 'PENDING_CANCEL']);
+const numOr = (v) => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
+
+// An order and its child orders (brackets, OCO) as one flat list
+function flattenOrders(list, out = []) {
+  for (const o of Array.isArray(list) ? list : []) {
+    if (!o || typeof o !== 'object') continue;
+    if (o.orderLegCollection?.length) out.push(o);
+    if (Array.isArray(o.childOrderStrategies)) flattenOrders(o.childOrderStrategies, out);
+  }
+  return out;
+}
+
+function slimOrder(o) {
+  const legs = (o.orderLegCollection || []).map((l) => ({
+    symbol: typeof l.instrument?.symbol === 'string' ? l.instrument.symbol.replace(/^([A-Z]+)\/([A-Z])$/, '$1.$2').slice(0, 40) : null,
+    assetType: l.instrument?.assetType || null,
+    instruction: l.instruction || null,
+    quantity: numOr(l.quantity),
+  }));
+  const execs = [];
+  for (const act of Array.isArray(o.orderActivityCollection) ? o.orderActivityCollection : []) {
+    for (const ex of Array.isArray(act.executionLegs) ? act.executionLegs : []) execs.push(ex);
+  }
+  const fq = execs.reduce((s, e) => s + (numOr(e.quantity) || 0), 0);
+  const avg = fq ? execs.reduce((s, e) => s + (numOr(e.quantity) || 0) * (numOr(e.price) || 0), 0) / fq : null;
+  const acct = String(o.accountNumber || '');
+  return {
+    id: String(o.orderId || ''),
+    last4: acct ? acct.slice(-4) : null, // never the full account number
+    status: o.status || null,
+    type: o.orderType || null,
+    duration: o.duration || null,
+    session: o.session || null,
+    price: numOr(o.price),
+    stopPrice: numOr(o.stopPrice),
+    quantity: numOr(o.quantity),
+    filledQuantity: numOr(o.filledQuantity),
+    entered: o.enteredTime || null,
+    closed: o.closeTime || null,
+    fillPrice: Number.isFinite(avg) ? avg : null,
+    legs,
+  };
+}
+
+async function loadOrders() {
+  const now = Date.now();
+  const qs = new URLSearchParams({
+    fromEnteredTime: new Date(now - 365 * DAY).toISOString(), // a GTC order can be months old
+    toEnteredTime: new Date(now).toISOString(),
+    maxResults: '3000',
+  });
+  const all = flattenOrders(await schwabGet(`${TRADER_BASE}/orders?${qs}`)).map(slimOrder);
+  const since = now - FILL_DAYS * DAY;
+  const open = all.filter((o) => OPEN_STATUSES.has(o.status)).sort((a, b) => Date.parse(b.entered || 0) - Date.parse(a.entered || 0));
+  const filled = all.filter((o) => o.status === 'FILLED' && Date.parse(o.closed || '') >= since).sort((a, b) => Date.parse(b.closed) - Date.parse(a.closed));
+  return { open, filled, fillDays: FILL_DAYS };
+}
+
+const nyDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
 
 const descKey = (d) => String(d || '').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 120);
 
@@ -72,6 +152,36 @@ export default async function handler(req, res) {
   const action = String(req.query?.action || '');
   try {
     await ensureTables();
+
+    if (req.method === 'GET' && action === 'orders') {
+      try {
+        const [orders, labels] = await Promise.all([loadOrders(), labelMap()]);
+        return res.status(200).json({ schwab: 'ok', ...orders, labelMap: labels, fetchedAt: new Date().toISOString() });
+      } catch (err) {
+        if (err instanceof SchwabNotConnected) return res.status(200).json({ schwab: 'not_connected', open: [], filled: [] });
+        console.error('portfolio orders failed:', err.message);
+        return res.status(502).json({ error: 'Orders could not be loaded from Schwab' });
+      }
+    }
+
+    if (req.method === 'GET' && action === 'history') {
+      const rows = await sql`SELECT day::text AS day, total, invested, cash FROM portfolio_snapshots WHERE user_id = ${USER_ID} ORDER BY day`;
+      return res.status(200).json({ days: rows.map((r) => ({ day: r.day, total: Number(r.total), invested: numOr(r.invested), cash: numOr(r.cash) })) });
+    }
+
+    if (req.method === 'POST' && action === 'snapshot') {
+      const total = numOr(req.body?.total);
+      const invested = numOr(req.body?.invested);
+      const cash = numOr(req.body?.cash);
+      if (!Number.isFinite(total) || total <= 0 || total > 1e10) return res.status(400).json({ error: 'Invalid total' });
+      const day = nyDate.format(new Date());
+      await sql`
+        INSERT INTO portfolio_snapshots (user_id, day, total, invested, cash, updated_at)
+        VALUES (${USER_ID}, ${day}, ${total}, ${invested}, ${cash}, NOW())
+        ON CONFLICT (user_id, day) DO UPDATE SET total = EXCLUDED.total, invested = EXCLUDED.invested, cash = EXCLUDED.cash, updated_at = NOW()
+      `;
+      return res.status(200).json({ ok: true, day });
+    }
 
     if (req.method === 'GET' && action === 'costs') {
       // Same cost rules as the Portfolio page: broker cost, unless a hand-entered cost matches the share count.

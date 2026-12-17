@@ -10,7 +10,7 @@ What's built, what's next, and what's parked. Technical details live in [ARCHITE
 
 1. **Options chain view** (All-in-One F): cash-secured puts at or below the buy-below price, ~30–45 days, liquidity filters, annualized return, earnings-date flag.
 2. **Order ticket** (All-in-One G, Level 1): app builds the order, Anthony reviews and sends; broker-side brackets after.
-3. **Trade journal** (All-in-One H): fills from Schwab transactions plus notes.
+3. **Trade journal** (All-in-One H): fills from Schwab transactions plus notes. (Fills already show read-only in Portfolio → Orders.)
 
 ## Parked
 
@@ -31,6 +31,7 @@ What's built, what's next, and what's parked. Technical details live in [ARCHITE
 
 | Area | State |
 |---|---|
+| **Portfolio extras** (Dec 2026) | **Done.** Today's P/L and Open P/L in dollars (with %), avg cost under price, est. yearly dividends (Schwab `divAmount`/`divYield`), value over time (one snapshot per day in `portfolio_snapshots`), read-only Orders card (Schwab open orders + fills, last 30 days); Home shows an open-orders line |
 | **Home page** (`/`, Dec 2026) | **Done.** The app opens here (Calculator moved to `/calculator`). Dow / S&P 500 / Nasdaq 100 / VIX cards from Schwab (`/api/home`) that switch one intraday 5-minute chart, an Alerts panel (fired alerts from `alert_log`, "new" since the last visit), portfolio summary + top holdings (same model as Portfolio), buy zone (watchlist names closest to buy-below). Refreshes every minute while the market is open |
 | **Phase 1 — DCF Calculator** | **Done.** Calculator, step-by-step breakdown, saved valuations (Neon), FMP ticker auto-fill for company name, logo/branding |
 | **Reverse DCF page** | **Done.** "What is the price assuming?" Separate from the forward calculator: implied growth (Panel A) and required operating margin (Panel B). Saved to the `reverse_dcf` table |

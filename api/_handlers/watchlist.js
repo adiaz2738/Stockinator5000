@@ -57,6 +57,7 @@ export async function fetchQuotes(tickers) {
           high52: num(q['52WeekHigh']),
           low52: num(q['52WeekLow']),
           divYield: num(item?.fundamental?.divYield), // percent, as Schwab reports it
+          divAmount: num(item?.fundamental?.divAmount), // yearly dividend per share, as Schwab reports it
           description: typeof item?.reference?.description === 'string' ? item.reference.description.slice(0, 200) : null,
         };
       }

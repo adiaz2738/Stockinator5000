@@ -6,6 +6,7 @@
 // Real data only: anything missing shows as — or an empty state. All text goes through textContent.
 
 import { buildModel, mergeHoldings } from './portfolio.js';
+import { saveSnapshot } from './portfolio-extras.js';
 
 let cleanup = null;
 export function disposeHome() { if (cleanup) { cleanup(); cleanup = null; } }
@@ -300,6 +301,7 @@ export function renderHome(container, { navigate }) {
       return;
     }
     if (destroyed) return;
+    saveSnapshot(data);
     const { accounts, lots } = buildModel(data);
     const holdings = mergeHoldings(lots).sort((a, b) => b.value - a.value);
     if (!holdings.length && !accounts.length) {
@@ -340,7 +342,21 @@ export function renderHome(container, { navigate }) {
         el('tbody', {}, rows),
       ])]),
       holdings.length > TOP_HOLDINGS ? el('div', { cls: 'hm-foot', text: `Top ${TOP_HOLDINGS} of ${holdings.length} holdings by value` }) : null,
+      ordersLine,
     );
+    loadOrderCount();
+  }
+
+  // Open Schwab orders: one line under the portfolio table, shown only when there are any
+  const ordersLine = el('div', { cls: 'hm-orders' });
+  async function loadOrderCount() {
+    try {
+      const data = await getJson('/api/portfolio?action=orders');
+      const n = (data.open || []).length;
+      if (destroyed || !n) return;
+      put(ordersLine, el('span', { cls: 'hm-dot on' }), el('span', { text: `${n} open order${n === 1 ? '' : 's'} at Schwab` }),
+        el('button', { cls: 'hm-link', text: 'View', attrs: { type: 'button' }, on: { click: () => navigate('/portfolio') } }));
+    } catch (err) { /* the Portfolio page shows order errors */ }
   }
 
   // ---------- Buy zone ----------

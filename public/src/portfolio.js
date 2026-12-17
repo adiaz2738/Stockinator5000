@@ -2,6 +2,8 @@
 // carries accounts linked into Fidelity, such as a Vanguard Roth IRA). Same ticker across accounts = one row; each row
 // is compared with the latest saved valuation. Read-only. All text goes through textContent.
 
+import { dividendEstimate, saveSnapshot, renderHistoryCard, renderOrdersCard } from './portfolio-extras.js';
+
 let cleanup = null;
 export function disposePortfolio() { if (cleanup) { cleanup(); cleanup = null; } }
 
@@ -105,7 +107,9 @@ export function renderPortfolio(container, { onOpenFilings }) {
   const holdingsCard = el('div', { cls: 'card' });
   const allocCard = el('div', { cls: 'card' });
   const importsCard = el('div', { cls: 'card' });
-  container.replaceChildren(el('div', { cls: 'pf-page' }, [summary, holdingsCard, el('div', { cls: 'pf-grid' }, [allocCard, importsCard])]));
+  const history = renderHistoryCard();
+  const orders = renderOrdersCard();
+  container.replaceChildren(el('div', { cls: 'pf-page' }, [summary, holdingsCard, history.node, el('div', { cls: 'pf-grid' }, [allocCard, importsCard]), orders.node]));
   summary.append(el('div', { cls: 'empty-state', text: 'Loading portfolio…' }));
 
   async function load() {
@@ -114,6 +118,7 @@ export function renderPortfolio(container, { onOpenFilings }) {
       if (!res.ok) throw new Error(`status ${res.status}`);
       data = await res.json();
       schwabStatus = st;
+      saveSnapshot(data);
     } catch (err) {
       console.error(err);
       if (!destroyed) summary.replaceChildren(el('div', { cls: 'empty-state error-state', text: 'Could not load the portfolio.' }));
@@ -151,6 +156,17 @@ export function renderPortfolio(container, { onOpenFilings }) {
       el('button', { cls: `pf-chip${filter === 'all' ? ' on' : ''}`, text: 'All accounts', attrs: { type: 'button' }, on: { click: () => { filter = 'all'; render(); } } }),
       ...accounts.map((a) => el('button', { cls: `pf-chip${filter === a.key ? ' on' : ''}`, text: a.label, attrs: { type: 'button' }, on: { click: () => { filter = a.key; render(); } } })),
     ]);
+    const divMetric = () => {
+      const d = dividendEstimate(holdings, data.quotes);
+      if (!d.parts.length && d.unknown.length === holdings.length) return metric('Est. dividends / yr', NA, '', 'Schwab has no dividend data for these holdings');
+      const tip = [
+        'Shares × Schwab’s yearly dividend per share (or value × dividend yield). An estimate, not a promise.',
+        `About ${usd(d.total / 12)} a month.`,
+        ...d.parts.map((p) => `${p.symbol}: ${usd(p.yearly)}/yr`),
+        d.unknown.length ? `No dividend data: ${d.unknown.join(', ')}` : '',
+      ].filter(Boolean).join('\n');
+      return metric('Est. dividends / yr', usd(d.total), '', tip, invested > 0 ? `${((d.total / invested) * 100).toFixed(2)}% yield` : '');
+    };
     summary.replaceChildren(
       el('div', { cls: 'pf-head' }, [el('span', { cls: 'section-label', text: 'Portfolio' }), el('span', { cls: 'pf-dim', text: sources.join(' · ') })]),
       el('div', { cls: 'pf-metrics' }, [
@@ -161,6 +177,7 @@ export function renderPortfolio(container, { onOpenFilings }) {
         withCost.length
           ? metric('Open P/L', signedUsd(gain), gain >= 0 ? 'up' : 'down', noCost ? `Value minus cost basis. ${noCost} holding${noCost === 1 ? '' : 's'} without a cost basis ${noCost === 1 ? 'is' : 'are'} left out.` : 'Value minus cost basis', pct(gainBase > 0 ? gain / gainBase : null))
           : metric('Open P/L', NA),
+        divMetric(),
         metric('Cash', usd(cash), '', 'Cash and money market funds'),
       ]),
       chips,
@@ -217,7 +234,10 @@ export function renderPortfolio(container, { onOpenFilings }) {
         nameCell,
         el('td', {}, [...new Set(h.lots.map((l) => l.accountKey))].map(accountBadge)),
         el('td', { cls: 'num', text: qtyFmt(h.quantity) }),
-        el('td', { cls: `num${h.lots.every((l) => l.stalePrice === true) ? ' stale' : ''}`, text: usd(h.price), attrs: h.lots.every((l) => l.stalePrice === true) ? { title: 'Price from the CSV file (no live quote)' } : {} }),
+        el('td', { cls: `num${h.lots.every((l) => l.stalePrice === true) ? ' stale' : ''}`, attrs: h.lots.every((l) => l.stalePrice === true) ? { title: 'Price from the CSV file (no live quote)' } : {} }, [
+          el('div', { text: usd(h.price) }),
+          h.costKnown && h.cost > 0 && h.quantity > 0 ? el('div', { cls: 'pf-sub', text: `avg ${usd(h.cost / h.quantity)}`, attrs: { title: 'Average cost per share' } }) : null,
+        ]),
         el('td', { cls: 'num' }, [el('div', { text: usd0(h.value) }), el('div', { cls: 'pf-sub', text: total > 0 ? `${((h.value / total) * 100).toFixed(1)}%` : NA, attrs: { title: 'Share of the total, cash included' } })]),
         dayCell(h.dayKnown ? h.dayChange : null, h.value),
         el('td', { cls: `num ${g === null ? 'na' : g >= 0 ? 'up' : 'down'}`, attrs: { title: h.costKnown ? `${signedUsd(h.value - h.cost)} on a cost of ${usd(h.cost)}${h.lots.some((l) => l.costManual) ? ' (cost entered by hand)' : ''}` : 'Cost basis not available for every lot' } }, [
@@ -235,7 +255,7 @@ export function renderPortfolio(container, { onOpenFilings }) {
         for (const l of h.lots) {
           const lg = isNum(l.cost) && l.cost > 0 ? (l.value - l.cost) / l.cost : null;
           tbody.append(el('tr', { cls: 'pf-lot' }, [
-            el('td', { cls: 'pf-lot-label', text: '↳' }),
+            el('td', { cls: 'pf-lot-label' }, [el('span', { text: '↳' }), el('span', { cls: 'pf-lot-acct', text: accounts.find((x) => x.key === l.accountKey)?.label || '' })]),
             el('td', {}, [accountBadge(l.accountKey)]),
             el('td', { cls: 'num', text: qtyFmt(l.quantity) }),
             el('td', { cls: 'num', text: usd(l.price) }),
@@ -392,6 +412,6 @@ export function renderPortfolio(container, { onOpenFilings }) {
     await load();
   }
 
-  cleanup = () => { destroyed = true; };
+  cleanup = () => { destroyed = true; history.dispose(); orders.dispose(); };
   load();
 }
