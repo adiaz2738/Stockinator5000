@@ -379,7 +379,7 @@ export function registerAll(kc, colors) {
   }));
 
   // ---- Alert line: a full-width level. extendData.dir ('above' | 'below') says which way price must cross it; the
-  // chart sets it from the last price when the line is placed or moved. The ~6am morning check emails a crossing (api/_alerts.js).
+  // chart sets it from the last price when the line is placed or moved. The ~7am morning check emails a crossing (api/_alerts.js).
   kc.registerOverlay(common('vlAlert', 2, ({ chart, overlay, coordinates, bounding }) => {
     if (!coordinates.length) return [];
     const s = style(overlay);

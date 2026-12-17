@@ -1,5 +1,5 @@
 // Alerts card on the Watchlist page: the alert lines drawn on charts (watching or fired), the alerts the morning
-// check has sent, and when it last ran. Emails come from the ~6am Pacific job (api/cron.js); this card only reads,
+// check has sent, and when it last ran. Emails come from the ~7am Pacific job (api/cron.js); this card only reads,
 // plus "Preview email" (builds this morning's email without sending) and "Send test email" (checks the Resend setup).
 
 function el(tag, { cls, text, attrs, on } = {}, children = []) {
@@ -80,7 +80,7 @@ export function renderAlertsCard({ onOpenChart }) {
     if (destroyed) return;
 
     const run = data.runs?.morning;
-    const parts = [data.email ? 'Email is on: one brief a day around 6am Pacific.' : 'Email is not set up yet (RESEND_API_KEY and ALERT_EMAIL_TO in Vercel).'];
+    const parts = [data.email ? 'Email is on: one brief a day around 7am Pacific.' : 'Email is not set up yet (RESEND_API_KEY and ALERT_EMAIL_TO in Vercel).'];
     if (run) parts.push(run.ok ? `Last check ${when(run.at)}${run.detail?.sent ? ', email sent' : ''}.` : `Last check ${when(run.at)} failed: ${run.detail?.error || 'see Vercel logs'}.`);
     else parts.push('The morning check has not run yet.');
     status.textContent = parts.join(' ');

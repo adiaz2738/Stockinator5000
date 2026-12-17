@@ -710,7 +710,7 @@ function createView(kc, c, host, opts) {
       more.append(
         el('div', { class: 'vlc-fmore-title', text: 'Price alert' }),
         el('div', { class: 'vlc-dim', text: `Fires when price ${cur.dir === 'below' ? 'falls to' : 'rises to'} ${Number.isFinite(v) ? `$${v.toFixed(2)}` : 'this level'}. Drag the line to change it; the direction updates from the current price.` }),
-        el('div', { class: 'vlc-dim', text: 'Checked once a day: the ~6am Pacific email says if price crossed the line since you set it. Fired lines are listed on the Watchlist page.' }),
+        el('div', { class: 'vlc-dim', text: 'Checked once a day: the ~7am Pacific email says if price crossed the line since you set it. Fired lines are listed on the Watchlist page.' }),
       );
     } else if (isPlan) {
       const budget = el('input', { class: 'vlc-text mono', attrs: { type: 'number', min: '0', step: '100', value: String(cur.budget ?? 1000), 'aria-label': 'Position size in dollars' }, on: { change: () => apply({ budget: Math.max(0, Number(budget.value) || 0) }) } });

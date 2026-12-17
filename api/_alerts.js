@@ -3,7 +3,8 @@ import { TRADER_BASE, SchwabNotConnected, schwabGet, slimAccount, connectionStat
 import { fetchQuotes } from './_handlers/watchlist.js';
 import { schwabHistory, normaliseSchwab } from './_handlers/prices.js';
 
-// Server-side only. The morning check (cron, ~6am Pacific) and its one email:
+// Server-side only. The morning check (cron, ~7am Pacific, after the 6:30 open) and its one email:
+//  - market snapshot: Dow, S&P 500 and Nasdaq 100 from Schwab, change vs. the prior close
 //  - buy-below alerts: a watchlist stock at or under the buy-below price of its latest saved valuation
 //  - alert lines: price crossed a line drawn on a chart (chart_state drawings named vlAlert)
 //  - digest: Schwab positions, fills since the last run, watchlist names near a trigger, News tab summaries from the last day
@@ -18,11 +19,14 @@ const NEAR_PCT = 10;          // same as the Watchlist page: within 10% above bu
 const LINE_NEAR_PCT = 3;      // alert lines within 3% of price show under "near a trigger"
 const LINE_LOOKBACK_DAYS = 10; // how far back an alert line's crossing is looked for (bars since the line was set)
 const SCHWAB_WARN_HOURS = 48;
+// Market snapshot at the top of the email (Schwab writes indexes with a $ prefix)
+const INDEXES = [['$DJI', 'Dow'], ['$SPX', 'S&P 500'], ['$NDX', 'Nasdaq 100']];
 const RESEND_URL = 'https://api.resend.com/emails';
 const DAY = 86400000;
 
 const num = (v) => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
 const money = (n) => (Number.isFinite(n) ? `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'N/A');
+const pct2 = (n) => (Number.isFinite(n) ? `${n > 0 ? '+' : ''}${n.toFixed(2)}%` : 'N/A');
 const pct = (n) => (Number.isFinite(n) ? `${n > 0 ? '+' : ''}${n.toFixed(1)}%` : 'N/A');
 
 let tablesReady = null;
@@ -244,7 +248,13 @@ export async function runMorning({ send = true, now = Date.now(), force = false 
   const watch = await loadWatchlist();
   const lines = await loadAlertLines();
   const tickers = [...new Set([...watch.map((w) => w.ticker), ...lines.map((l) => l.ticker)])];
-  const { quotes, schwab: quoteState } = schwab.connected ? await fetchQuotes(tickers) : { quotes: {}, schwab: 'not_connected' };
+  const { quotes, schwab: quoteState } = schwab.connected ? await fetchQuotes([...tickers, ...INDEXES.map(([s]) => s)]) : { quotes: {}, schwab: 'not_connected' };
+  // Index level and change vs. the prior close; N/A when Schwab has no quote (never estimated)
+  const market = schwab.connected ? INDEXES.map(([sym, name]) => {
+    const q = quotes[sym] || {};
+    const change = Number.isFinite(q.last) && Number.isFinite(q.prevClose) && q.prevClose > 0 ? ((q.last - q.prevClose) / q.prevClose) * 100 : q.changePct ?? null;
+    return { name, last: q.last ?? null, change };
+  }) : null;
   if (schwab.connected && quoteState !== 'ok' && tickers.length) problems.push('Schwab quotes could not be loaded.');
 
   // Buy-below
@@ -308,7 +318,7 @@ export async function runMorning({ send = true, now = Date.now(), force = false 
   const posTickers = (accounts || []).flatMap((a) => a.positions.map((p) => String(p.symbol || '').replace('/', '.').toUpperCase())).filter(Boolean);
   const news = await loadNews([...new Set([...tickers, ...posTickers])], now - DAY);
 
-  const digest = { fired, near, accounts, fills, news, schwabNote, problems, armedLines: armedLines.length, now };
+  const digest = { market, fired, near, accounts, fills, news, schwabNote, problems, armedLines: armedLines.length, now };
   const email = renderEmail(digest);
 
   // Weekends: only send when something needs attention
@@ -335,7 +345,7 @@ export async function runMorning({ send = true, now = Date.now(), force = false 
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-export function renderEmail({ fired, near, accounts, fills, news, schwabNote, problems, armedLines, now }) {
+export function renderEmail({ market, fired, near, accounts, fills, news, schwabNote, problems, armedLines, now }) {
   const date = new Date(now).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', weekday: 'long', month: 'short', day: 'numeric' });
   const alerts = fired.filter((a) => a.kind !== 'schwab');
   const subject = alerts.length
@@ -352,6 +362,14 @@ export function renderEmail({ fired, near, accounts, fills, news, schwabNote, pr
   html.push(`<div style="font-family:Inter,Arial,sans-serif;font-size:14px;line-height:1.5;color:#1d2433;max-width:620px">`);
   html.push(`<h2 style="margin:0 0 4px;font-size:18px;color:#0b1b33">Morning brief</h2><div style="color:#667085">${esc(date)}</div>`);
   text.push(`Stockinator morning brief, ${date}`);
+
+  if (market) {
+    const asOf = new Date(now).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' });
+    const level = (n) => (Number.isFinite(n) ? n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : 'N/A');
+    const color = (c) => (!Number.isFinite(c) ? '#667085' : c > 0 ? '#12b76a' : c < 0 ? '#f04438' : '#667085');
+    html.push(`<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;margin:16px 0 4px;border-collapse:separate;border-spacing:6px 0"><tr>${market.map((m) => `<td style="width:33%;padding:10px 12px;border:1px solid #e4e7ec;border-radius:8px;vertical-align:top"><div style="font-size:12px;color:#667085">${esc(m.name)}</div><div style="font-size:16px;font-weight:600;color:#0b1b33">${esc(level(m.last))}</div><div style="font-size:13px;font-weight:600;color:${color(m.change)}">${esc(pct2(m.change))}</div></td>`).join('')}</tr></table><div style="font-size:11px;color:#98a2b3;margin-left:6px">Schwab, ${esc(asOf)} Pacific; change vs. the prior close</div>`);
+    text.push(`\nMarket (${asOf} Pacific)\n${market.map((m) => `- ${m.name}: ${level(m.last)} (${pct2(m.change)})`).join('\n')}`);
+  }
 
   if (schwabNote) section('Schwab', [schwabNote]);
   section('Alerts', alerts.length ? alerts.map((a) => a.message) : [`No alerts fired. Watching ${armedLines} alert line${armedLines === 1 ? '' : 's'} plus buy-below prices on the watchlist.`]);
@@ -370,7 +388,7 @@ export function renderEmail({ fired, near, accounts, fills, news, schwabNote, pr
   if (news.length) section('News (from the News tab, last day)', news.map((n) => `${n.ticker}: ${n.summary}`));
   if (problems.length) section('Could not check', problems);
 
-  html.push(`<p style="margin-top:24px;color:#98a2b3;font-size:12px">Sent by Stockinator 5000 once a day around 6am Pacific. Prices from Schwab; buy-below from your latest saved valuation.</p></div>`);
-  text.push('\nSent by Stockinator 5000 once a day around 6am Pacific.');
+  html.push(`<p style="margin-top:24px;color:#98a2b3;font-size:12px">Sent by Stockinator 5000 once a day around 7am Pacific. Prices from Schwab; buy-below from your latest saved valuation.</p></div>`);
+  text.push('\nSent by Stockinator 5000 once a day around 7am Pacific.');
   return { subject, html: html.join(''), text: text.join('\n') };
 }

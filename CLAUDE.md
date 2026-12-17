@@ -50,4 +50,4 @@ New endpoint = handler in `api/_handlers/` + register it in a group's `HANDLERS`
 
 ## Where things stand
 
-See [docs/ROADMAP.md](docs/ROADMAP.md) → *Next up*. Alerts and the 6am morning email are live (Dec 2026). The next build is the **options chain view**.
+See [docs/ROADMAP.md](docs/ROADMAP.md) → *Next up*. Alerts and the 7am morning email are live (Dec 2026). The next build is the **options chain view**.

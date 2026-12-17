@@ -40,8 +40,8 @@ export default async function handler(req, res) {
       if (!emailConfig().ready) return res.status(400).json({ error: 'Email is not set up yet: add RESEND_API_KEY and ALERT_EMAIL_TO' });
       await sendEmail({
         subject: 'Stockinator test email',
-        text: 'Email alerts are set up. The morning brief arrives around 6am Pacific.',
-        html: '<p style="font-family:Inter,Arial,sans-serif">Email alerts are set up. The morning brief arrives around 6am Pacific.</p>',
+        text: 'Email alerts are set up. The morning brief arrives around 7am Pacific.',
+        html: '<p style="font-family:Inter,Arial,sans-serif">Email alerts are set up. The morning brief arrives around 7am Pacific.</p>',
       });
       return res.status(200).json({ ok: true });
     }

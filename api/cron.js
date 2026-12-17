@@ -4,7 +4,7 @@ import { runMorning, recordRun } from './_alerts.js';
 import { scheduledRefresh } from './_handlers/screener.js';
 
 // Scheduled jobs (vercel.json "crons"). Vercel calls GET /api/cron?job=<name> with "Authorization: Bearer <CRON_SECRET>".
-//   job=morning   ~6am Pacific: buy-below and alert-line alerts, morning digest, Schwab reconnect reminder, one email
+//   job=morning   ~7am Pacific: market snapshot, buy-below and alert-line alerts, morning digest, Schwab reconnect reminder, one email
 //   job=screener  nightly: refreshes Screener data that is more than ~a week old (so in practice weekly), resumable
 // A logged-in session can also open it (e.g. /api/cron?job=morning&force=1 sends today's email now), to try a job without waiting.
 // Vercel Hobby runs each cron job at most once a day, at some point within the scheduled hour.

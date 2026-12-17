@@ -56,7 +56,7 @@ Why things are the way they are, and the traps already found. Newest topics are 
 ## Email and alerts
 
 - Resend (Dec 2026): the account is at its domain limit, so the morning email sends from Resend's shared `onboarding@resend.dev` (like Financinator's digest). That sender only delivers to the Resend account's own email, so `ALERT_EMAIL_TO` must be that address. `ALERT_EMAIL_FROM` can later point at a verified domain without a code change. Separate API key for Stockinator (`RESEND_API_KEY`).
-- One email a day (Dec 2026 decision): Vercel Hobby crons run at most once a day, so alerts ride in the ~6am Pacific brief. Real-time alerts are parked until a Pro upgrade (see ROADMAP → Parked).
-- Cron times are UTC and don't follow daylight saving: `0 14 * * *` is 6–7am in winter and 7–8am in summer. Move it to `0 13 * * *` in March if the brief should land before the 6:30am open.
+- One email a day (Dec 2026 decision): Vercel Hobby crons run at most once a day, so alerts ride in the ~7am Pacific brief (moved from 6am on Dec 17, 2026 so the index snapshot shows the open; Anthony isn't up at 6). Real-time alerts are parked until a Pro upgrade (see ROADMAP → Parked).
+- Cron times are UTC and don't follow daylight saving, and Hobby fires anywhere inside the hour: `0 15 * * *` is 7–8am in winter and 8–9am in summer. Move it to `0 14 * * *` in March to keep ~7am.
 - An alert line fires once. Drawings have no stable id, so the key is ticker + direction + price to the cent; dragging the line to a new level makes a new alert.
-- Crossings are checked on 5-minute bars that start after the line was set, so a touch inside the first 5 minutes can be missed; the buy-below check uses the price at check time (pre-market at 6am = Schwab's last price).
+- Crossings are checked on 5-minute bars that start after the line was set, so a touch inside the first 5 minutes can be missed; the buy-below check uses the price at check time (at ~7am, a live price shortly after the open).
