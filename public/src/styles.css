@@ -1256,3 +1256,14 @@ table.hm-table .num { text-align: right; padding-left: 16px; }
 @media (max-width: 900px) { .hm-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 480px) { .hm-big { font-size: 28px; } .hm-tile-val { font-size: 19px; } }
 @media (prefers-reduced-motion: reduce) { .hm-tile { transition: none; } }
+
+/* Portfolio table: two-line number cells, headers on one line */
+.pf-table th { white-space: nowrap; }
+.pf-table td.num { white-space: nowrap; vertical-align: top; }
+.pf-table td { vertical-align: top; }
+.pf-sub { font-size: 11px; color: var(--text-2); margin-top: 2px; }
+.pf-table td.up .pf-sub { color: var(--green); opacity: 0.8; }
+.pf-table td.down .pf-sub { color: var(--red); opacity: 0.8; }
+.pf-vs .pf-sub { white-space: nowrap; }
+.pf-metric-sub { font-size: 13px; margin-top: 2px; opacity: 0.85; }
+.pf-metric-sub.up { color: var(--green); } .pf-metric-sub.down { color: var(--red); }

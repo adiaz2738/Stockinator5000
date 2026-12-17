@@ -138,7 +138,11 @@ export function renderPortfolio(container, { onOpenFilings }) {
     const noCost = holdings.length - withCost.length;
 
     // ----- summary -----
-    const metric = (label, value, cls = '', tip = '') => el('div', { cls: 'pf-metric', attrs: tip ? { title: tip } : {} }, [el('div', { cls: 'pf-metric-label', text: label }), el('div', { cls: `pf-metric-value mono ${cls}`, text: value })]);
+    const metric = (label, value, cls = '', tip = '', sub = '') => el('div', { cls: 'pf-metric', attrs: tip ? { title: tip } : {} }, [
+      el('div', { cls: 'pf-metric-label', text: label }),
+      el('div', { cls: `pf-metric-value mono ${cls}`, text: value }),
+      sub ? el('div', { cls: `pf-metric-sub mono ${cls}`, text: sub }) : null,
+    ]);
     const sources = [];
     if (data.schwab?.status === 'ok') sources.push('Schwab live');
     else sources.push(data.schwab?.status === 'not_connected' ? 'Schwab not connected' : 'Schwab unavailable');
@@ -150,10 +154,14 @@ export function renderPortfolio(container, { onOpenFilings }) {
     summary.replaceChildren(
       el('div', { cls: 'pf-head' }, [el('span', { cls: 'section-label', text: 'Portfolio' }), el('span', { cls: 'pf-dim', text: sources.join(' · ') })]),
       el('div', { cls: 'pf-metrics' }, [
-        metric('Total value', usd0(total)),
-        metric('Today', isNum(day) && holdings.some((h) => h.dayKnown) ? `${signedUsd(day)} (${pct(total - day > 0 ? day / (total - day) : null)})` : NA, day >= 0 ? 'up' : 'down', 'Change since yesterday’s close, for holdings with a live price'),
-        metric('Total gain', withCost.length ? `${signedUsd(gain)} (${pct(gainBase > 0 ? gain / gainBase : null)})` : NA, gain >= 0 ? 'up' : 'down', noCost ? `Value minus cost basis. ${noCost} holding${noCost === 1 ? '' : 's'} without a cost basis ${noCost === 1 ? 'is' : 'are'} left out.` : 'Value minus cost basis'),
-        metric('Cash', usd0(cash), '', 'Cash and money market funds'),
+        metric('Total value', usd(total)),
+        holdings.some((h) => h.dayKnown)
+          ? metric('Today’s P/L', signedUsd(day), day >= 0 ? 'up' : 'down', 'Change since yesterday’s close, for holdings with a live price', pct(total - day > 0 ? day / (total - day) : null, 2))
+          : metric('Today’s P/L', NA),
+        withCost.length
+          ? metric('Open P/L', signedUsd(gain), gain >= 0 ? 'up' : 'down', noCost ? `Value minus cost basis. ${noCost} holding${noCost === 1 ? '' : 's'} without a cost basis ${noCost === 1 ? 'is' : 'are'} left out.` : 'Value minus cost basis', pct(gainBase > 0 ? gain / gainBase : null))
+          : metric('Open P/L', NA),
+        metric('Cash', usd(cash), '', 'Cash and money market funds'),
       ]),
       chips,
     );
@@ -164,7 +172,7 @@ export function renderPortfolio(container, { onOpenFilings }) {
     const vsOf = (h) => (h.kind === 'fund' || !h.symbol || !isNum(buyBelow[h.symbol]) || !isNum(h.price) ? null : h.price / buyBelow[h.symbol] - 1);
     const sorters = {
       symbol: (h) => h.symbol || h.description, value: (h) => h.value, weight: (h) => h.value, shares: (h) => h.quantity, price: (h) => h.price ?? null,
-      gain: (h) => (h.costKnown && h.cost > 0 ? (h.value - h.cost) / h.cost : null), bb: (h) => (h.symbol ? buyBelow[h.symbol] ?? null : null), vs: vsOf,
+      gain: (h) => (h.costKnown && h.cost > 0 ? h.value - h.cost : null), day: (h) => (h.dayKnown ? h.dayChange : null), vs: vsOf,
     };
     holdings.sort((a, b) => {
       const va = sorters[sortKey](a); const vb = sorters[sortKey](b);
@@ -185,7 +193,16 @@ export function renderPortfolio(container, { onOpenFilings }) {
       if (!isNum(buyBelow[h.symbol])) return el('td', { cls: 'na', text: 'No valuation', attrs: { title: 'Save a valuation for this ticker to compare' } });
       const v = vsOf(h);
       if (v === null) return el('td', { cls: 'na', text: NA });
-      return el('td', {}, [el('span', { cls: `pf-tag ${v <= 0 ? 'buy' : 'wait'}`, text: v <= 0 ? 'Buy zone' : `${(v * 100).toFixed(1)}% above`, attrs: { title: `Price ${usd(h.price)} vs buy-below ${usd(buyBelow[h.symbol])}${isNum(intrinsic[h.symbol]) ? ` · intrinsic value ${usd(intrinsic[h.symbol])}` : ''}` } })]);
+      return el('td', { cls: 'pf-vs', attrs: { title: `Price ${usd(h.price)} vs buy-below ${usd(buyBelow[h.symbol])}${isNum(intrinsic[h.symbol]) ? ` · intrinsic value ${usd(intrinsic[h.symbol])}` : ''}` } }, [
+        el('span', { cls: `pf-tag ${v <= 0 ? 'buy' : 'wait'}`, text: v <= 0 ? `${(Math.abs(v) * 100).toFixed(1)}% under` : `${(v * 100).toFixed(1)}% above` }),
+        el('div', { cls: 'pf-sub mono', text: `buy below ${usd(buyBelow[h.symbol])}` }),
+      ]);
+    };
+    // Today's P/L: dollars, with the % move under it
+    const dayCell = (d, value) => {
+      if (!isNum(d)) return el('td', { cls: 'num na', text: NA, attrs: { title: 'No live price for today' } });
+      const base = value - d;
+      return el('td', { cls: `num ${d >= 0 ? 'up' : 'down'}` }, [el('div', { text: signedUsd(d) }), el('div', { cls: 'pf-sub', text: base > 0 ? pct(d / base, 2) : NA })]);
     };
     const tbody = el('tbody');
     for (const h of holdings) {
@@ -201,13 +218,15 @@ export function renderPortfolio(container, { onOpenFilings }) {
         el('td', {}, [...new Set(h.lots.map((l) => l.accountKey))].map(accountBadge)),
         el('td', { cls: 'num', text: qtyFmt(h.quantity) }),
         el('td', { cls: `num${h.lots.every((l) => l.stalePrice === true) ? ' stale' : ''}`, text: usd(h.price), attrs: h.lots.every((l) => l.stalePrice === true) ? { title: 'Price from the CSV file (no live quote)' } : {} }),
-        el('td', { cls: 'num', text: usd0(h.value) }),
-        el('td', { cls: 'num', text: total > 0 ? `${((h.value / total) * 100).toFixed(1)}%` : NA }),
+        el('td', { cls: 'num' }, [el('div', { text: usd0(h.value) }), el('div', { cls: 'pf-sub', text: total > 0 ? `${((h.value / total) * 100).toFixed(1)}%` : NA, attrs: { title: 'Share of the total, cash included' } })]),
+        dayCell(h.dayKnown ? h.dayChange : null, h.value),
         el('td', { cls: `num ${g === null ? 'na' : g >= 0 ? 'up' : 'down'}`, attrs: { title: h.costKnown ? `${signedUsd(h.value - h.cost)} on a cost of ${usd(h.cost)}${h.lots.some((l) => l.costManual) ? ' (cost entered by hand)' : ''}` : 'Cost basis not available for every lot' } }, [
-          el('span', { text: g === null ? NA : pct(g) }),
-          h.lots.length === 1 && (!isNum(h.lots[0].cost) || h.lots[0].costManual) ? costBtn(h.lots[0]) : null,
+          el('div', { text: g === null ? NA : signedUsd(h.value - h.cost) }),
+          el('div', { cls: 'pf-sub' }, [
+            g === null ? null : el('span', { text: pct(g) }),
+            h.lots.length === 1 && (!isNum(h.lots[0].cost) || h.lots[0].costManual) ? costBtn(h.lots[0]) : null,
+          ]),
         ]),
-        el('td', { cls: `num${h.symbol && isNum(buyBelow[h.symbol]) ? '' : ' na'}`, text: h.kind === 'fund' ? 'Fund' : h.symbol && isNum(buyBelow[h.symbol]) ? usd(buyBelow[h.symbol]) : NA }),
         vsCell(h),
       ]);
       tr.addEventListener('click', () => { if (open.has(h.key)) open.delete(h.key); else open.add(h.key); render(); });
@@ -221,12 +240,12 @@ export function renderPortfolio(container, { onOpenFilings }) {
             el('td', { cls: 'num', text: qtyFmt(l.quantity) }),
             el('td', { cls: 'num', text: usd(l.price) }),
             el('td', { cls: 'num', text: usd0(l.value) }),
-            el('td', { cls: 'num', text: '' }),
+            dayCell(l.dayChange, l.value),
             el('td', { cls: `num ${lg === null ? 'na' : lg >= 0 ? 'up' : 'down'}`, attrs: { title: isNum(l.cost) ? `Cost ${usd(l.cost)}${l.costManual ? ' (entered by hand)' : ''}` : 'No cost basis' } }, [
-              el('span', { text: lg === null ? NA : pct(lg) }),
-              costBtn(l),
+              el('div', { text: lg === null ? NA : signedUsd(l.value - l.cost) }),
+              el('div', { cls: 'pf-sub' }, [lg === null ? null : el('span', { text: pct(lg) }), costBtn(l)]),
             ]),
-            el('td', {}), el('td', {}),
+            el('td', {}),
           ]));
         }
       }
@@ -235,7 +254,7 @@ export function renderPortfolio(container, { onOpenFilings }) {
       el('div', { cls: 'section-label', text: 'Holdings (same ticker merged across accounts)' }),
       holdings.length
         ? el('div', { cls: 'table-scroll' }, el('table', { cls: 'val-table pf-table' }, [
-          el('thead', {}, el('tr', {}, [th('Holding', 'symbol', false), el('th', { text: 'Accounts' }), th('Shares', 'shares'), th('Price', 'price'), th('Value', 'value'), th('% port.', 'weight', true, 'Share of the total, cash included'), th('Gain', 'gain', true, 'Value vs cost basis'), th('Buy-below', 'bb', true, 'From your latest saved valuation'), th('Vs buy-below', 'vs', false)])),
+          el('thead', {}, el('tr', {}, [th('Holding', 'symbol', false), el('th', { text: 'Accounts' }), th('Shares', 'shares'), th('Price', 'price'), th('Value', 'value', true, 'Market value, with its share of the total (cash included) under it'), th('Today’s P/L', 'day', true, 'Change since yesterday’s close'), th('Open P/L', 'gain', true, 'Value minus cost basis'), th('Vs buy-below', 'vs', false, 'Price vs the buy-below of your latest saved valuation')])),
           tbody,
         ]))
         : el('div', { cls: 'empty-state', text: accounts.length ? 'No positions in these accounts, only cash.' : 'Nothing here yet. Upload a Fidelity positions CSV below, or connect Schwab.' }),
