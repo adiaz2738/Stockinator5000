@@ -761,6 +761,9 @@ table.stmt-table tr.lvl-4 td:first-child { padding-left: 76px; }
 /* Left drawing toolbar */
 .vlc-body { flex: 1; display: flex; min-height: 0; }
 .vlc-left { width: 52px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px; background: var(--surface); border-right: 1px solid var(--border); position: relative; z-index: 25; }
+/* The small Price card on Filings has less height: its drawing toolbar drops the on/off switches until expanded */
+.vlc-view.cardmode:not(.expanded) .vlc-tool-toggle { display: none; }
+.vlc-tool { flex: none; }
 .vlc-vspacer { flex: 1; }
 .vlc-tool-group { position: relative; display: flex; align-items: center; }
 .vlc-tool { width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; background: transparent; border: 1px solid transparent; border-radius: 8px; color: var(--text-2); cursor: pointer; padding: 0; }

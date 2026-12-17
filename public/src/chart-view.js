@@ -1,4 +1,4 @@
-import { TOOLS, TOOL_GROUPS, defaultStyle, registerAll, compareStore } from './chart-overlays.js';
+import { TOOLS, TOOL_GROUPS, MEASURE, defaultStyle, registerAll, compareStore } from './chart-overlays.js';
 import {
   SAMPLE_TICKERS, NO_DATA_MESSAGE, MAX_COMPARE, PERIODS, TF_GROUPS, TF_ENABLED, IND_KEYS,
   tokens, loadBars, loadSettings, saveSettings, settingsKey, loadGlobal, saveGlobal, failureMessage,
@@ -78,6 +78,16 @@ const ICONS = {
   right: [['path', { d: 'M4 12h15M14 7l5 5-5 5' }]],
   up: [['path', { d: 'M12 20V5M7 10l5-5 5 5' }]],
   down: [['path', { d: 'M12 4v15M7 14l5 5 5-5' }]],
+  zone: [['rect', { x: 3, y: 8, width: 18, height: 8, rx: 1, fill: 'currentColor', 'fill-opacity': 0.18 }]],
+  zoneext: [['rect', { x: 3, y: 8, width: 14, height: 8, rx: 1, fill: 'currentColor', 'fill-opacity': 0.18 }], ['path', { d: 'M18 9l3 3-3 3' }]],
+  plan: [['rect', { x: 4, y: 4, width: 16, height: 8, fill: 'currentColor', 'fill-opacity': 0.18 }], ['rect', { x: 4, y: 12, width: 16, height: 6 }], ['line', { x1: 3, y1: 12, x2: 21, y2: 12 }]],
+  measure: [['path', { d: 'M4 20L20 4M4 20h5M4 20v-5M20 4h-5M20 4v5' }]],
+  alert: [['path', { d: 'M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0' }]],
+  note: [['rect', { x: 9, y: 3, width: 12, height: 8, rx: 2 }], ['path', { d: 'M11 11L5 19' }], ['circle', { cx: 5, cy: 19, r: 1.6, fill: 'currentColor' }]],
+  magnet: [['path', { d: 'M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4zM6 8h4M14 8h4' }]],
+  eye: [['path', { d: 'M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z' }], ['circle', { cx: 12, cy: 12, r: 2.5 }]],
+  eyeoff: [['path', { d: 'M2 12s3.6-6 10-6c2.2 0 4 .7 5.5 1.7M22 12s-3.6 6-10 6c-2.2 0-4-.7-5.5-1.7M4 20L20 4' }]],
+  repeat: [['path', { d: 'M4 10V8a3 3 0 0 1 3-3h11M15 2l3 3-3 3M20 14v2a3 3 0 0 1-3 3H6M9 22l-3-3 3-3' }]],
   more: [['circle', { cx: 6, cy: 12, r: 1.5, fill: 'currentColor' }], ['circle', { cx: 12, cy: 12, r: 1.5, fill: 'currentColor' }], ['circle', { cx: 18, cy: 12, r: 1.5, fill: 'currentColor' }]],
 };
 // Earnings / 10-K / 10-Q dates per ticker from /api/events (SEC), kept for the page's life
@@ -224,6 +234,7 @@ function createView(kc, c, host, opts) {
   let pendingId = null;
   let pendingTool = null;
   let selectedId = null;
+  let measureId = null; // the measure box on screen (not a saved drawing)
   let crossIdx = null;
   let fitPending = false;
   const cmpIds = new Map();
@@ -251,6 +262,21 @@ function createView(kc, c, host, opts) {
   const floatBar = el('div', { class: 'vlc-float', attrs: { hidden: '' } });
   const msg = el('div', { class: 'vlc-msg', attrs: { hidden: '' } });
   stage.append(canvas, legend, floatBar, msg);
+  // No browser menu on the chart: right-click belongs to the drawings
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  // Shift + mouse wheel pans the chart left/right (the plain wheel zooms). Caught before the chart library sees it.
+  canvas.addEventListener('wheel', (e) => {
+    if (!e.shiftKey || !chart) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY; // some browsers turn Shift+wheel into deltaX
+    const px = e.deltaMode === 1 ? d * 16 : d; // line-based wheels report lines, not pixels
+    chart.scrollByDistance(-px);
+  }, { passive: false, capture: true });
+  // Keyboard shortcuts (M = measure) act on the chart under the mouse when two charts are open
+  let hovered = false;
+  root.addEventListener('pointerenter', () => { hovered = true; });
+  root.addEventListener('pointerleave', () => { hovered = false; });
   body.append(left, stage);
   root.append(top, body);
   host.append(root);
@@ -465,6 +491,7 @@ function createView(kc, c, host, opts) {
     destroyChart();
     tkr = next;
     settings = loadSettings(tkr, c, VALID_TOOLS, loc);
+    resetHistory();
     opts.onTickerChange?.(tkr);
     if (tickerInput) tickerInput.value = tkr;
     if (!card) paintWatch?.();
@@ -482,9 +509,46 @@ function createView(kc, c, host, opts) {
     points: o.points.map((p) => ({ timestamp: p.timestamp, value: p.value })),
     extendData: o.extendData,
   }));
+  // ----- undo / redo (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y): snapshots of this ticker's drawings -----
+  let undoStack = [], redoStack = [], lastSnapAt = 0;
+  const snap = () => JSON.parse(JSON.stringify(settings.drawings || []));
+  function remember() {
+    // Rapid edits (typing a label, dragging a color picker) count as one step: keep the state from before the burst
+    const now = Date.now();
+    if (now - lastSnapAt > 700) { undoStack.push(snap()); if (undoStack.length > 100) undoStack.shift(); }
+    lastSnapAt = now;
+    redoStack = [];
+  }
+  function resetHistory() { undoStack = []; redoStack = []; lastSnapAt = 0; }
+  function applySnapshot(drawings) {
+    cancelPending();
+    closeFloat();
+    removeMeasure();
+    settings.drawings = drawings;
+    silently(() => { for (const o of chart.getOverlays()) if (isDrawing(o)) chart.removeOverlay({ id: o.id }); });
+    restoreDrawings();
+    persist();
+    for (const v of views) if (v !== api && v.ticker === tkr) v.reloadShared();
+  }
+  function undo() {
+    if (!chart || !undoStack.length) return;
+    redoStack.push(snap());
+    applySnapshot(undoStack.pop());
+    lastSnapAt = 0;
+  }
+  function redo() {
+    if (!chart || !redoStack.length) return;
+    undoStack.push(snap());
+    applySnapshot(redoStack.pop());
+    lastSnapAt = 0;
+  }
+
   function saveDrawings() {
     if (!chart) return;
-    settings.drawings = serialise();
+    const next = serialise();
+    if (JSON.stringify(next) === JSON.stringify(settings.drawings)) return; // nothing changed (e.g. a click that only selected)
+    remember();
+    settings.drawings = next;
     persist();
     for (const v of views) if (v !== api && v.ticker === tkr) v.reloadShared();
   }
@@ -495,24 +559,58 @@ function createView(kc, c, host, opts) {
   const wire = () => ({
     onDrawEnd: ({ overlay }) => {
       pendingId = null;
+      if (overlay.name === 'vlMeasure') { finishMeasure(overlay.id); return false; }
+      if (overlay.name === 'vlAlert') setAlertDirection(overlay);
       const again = G.keepDrawing && pendingTool;
       saveDrawings();
       if (again) { const t = pendingTool; setTimeout(() => startTool(t), 0); } else { setActiveTool(null); pendingTool = null; openFloat(overlay.id, true); }
       return false;
     },
-    onClick: ({ overlay }) => { openFloat(overlay.id); return false; },
-    onSelected: ({ overlay }) => { openFloat(overlay.id); return false; },
+    onClick: ({ overlay }) => { if (overlay.name !== 'vlMeasure') openFloat(overlay.id); return false; },
+    // Right-click opens the drawing's options (the library's default is to delete it)
+    onRightClick: (e) => { e.preventDefault?.(); if (e.overlay?.name !== 'vlMeasure') openFloat(e.overlay.id); return false; },
+    onSelected: ({ overlay }) => { if (overlay.name !== 'vlMeasure') openFloat(overlay.id); return false; },
     onDeselected: ({ overlay }) => { if (overlay.id === selectedId) closeFloat(); return false; },
     onPressedMoving: () => { positionFloat(); return false; },
-    onPressedMoveEnd: () => { saveDrawings(); positionFloat(); return false; },
+    onPressedMoveEnd: ({ overlay }) => { if (overlay?.name === 'vlAlert') setAlertDirection(overlay); saveDrawings(); positionFloat(); return false; },
     onRemoved: ({ overlay }) => { if (overlay.id === selectedId) closeFloat(); if (!internalRemove) setTimeout(saveDrawings, 0); return false; },
   });
+  // Snap to candles (OHLC) while drawing or moving, and the hide / lock-all switches, for every drawing
+  const drawMode = () => (G.magnet ? 'weak_magnet' : 'normal');
+  const drawFlags = () => ({ mode: drawMode(), visible: !G.hideDrawings, lock: G.lockDrawings });
+  function applyDrawFlags() {
+    if (!chart) return;
+    const f = drawFlags();
+    for (const o of chart.getOverlays()) if (isDrawing(o) && o.currentStep === -1) chart.overrideOverlay({ id: o.id, ...f });
+    if (G.hideDrawings || G.lockDrawings) closeFloat();
+  }
+  // Alert line: which way price has to cross it, from the last price when it was placed or moved
+  function setAlertDirection(overlay) {
+    const list = chart?.getDataList() || [];
+    const last = list.length ? list[list.length - 1].close : null;
+    const v = overlay.points?.[0]?.value;
+    if (!Number.isFinite(last) || !Number.isFinite(v)) return;
+    chart.overrideOverlay({ id: overlay.id, extendData: { ...(overlay.extendData || {}), dir: v >= last ? 'above' : 'below', setAt: Date.now() } });
+  }
+  // Measure: stays on screen until the next click or Esc, and is never saved
+  function removeMeasure() {
+    if (measureId && chart) silently(() => chart.removeOverlay({ id: measureId }));
+    measureId = null;
+  }
+  function finishMeasure(id) {
+    measureId = id;
+    pendingTool = null;
+    setActiveTool(null);
+    setTimeout(() => canvas.addEventListener('pointerdown', removeMeasure, { once: true, capture: true }), 0);
+  }
   function startTool(tool) {
     if (!chart) return;
     cancelPending(true);
     closeFloat();
+    removeMeasure();
+    if (G.hideDrawings && tool.overlay !== 'vlMeasure') { G.hideDrawings = false; persistGlobal(); applyDrawFlags(); buildLeft(); }
     const ex = { ...defaultStyle(tool.overlay, c), ...tool.preset };
-    const id = chart.createOverlay({ name: tool.overlay, paneId: 'candle_pane', extendData: ex, needDefaultYAxisFigure: ex.priceTag !== false, ...wire() });
+    const id = chart.createOverlay({ name: tool.overlay, paneId: 'candle_pane', extendData: ex, needDefaultYAxisFigure: ex.priceTag !== false, mode: drawMode(), ...wire() });
     pendingId = Array.isArray(id) ? id[0] : id;
     pendingTool = tool;
     setActiveTool(tool.id);
@@ -524,7 +622,7 @@ function createView(kc, c, host, opts) {
   }
   function restoreDrawings() {
     for (const d of settings.drawings) {
-      chart.createOverlay({ name: d.name, paneId: 'candle_pane', points: d.points, extendData: d.extendData, needDefaultYAxisFigure: d.extendData?.priceTag !== false, ...wire() });
+      chart.createOverlay({ name: d.name, paneId: 'candle_pane', points: d.points, extendData: d.extendData, needDefaultYAxisFigure: d.extendData?.priceTag !== false, ...drawFlags(), ...wire() });
     }
   }
   // Another chart (or browser tab) changed this ticker's shared drawings or indicators
@@ -546,6 +644,7 @@ function createView(kc, c, host, opts) {
   }
   function deleteAllDrawings() {
     if (!chart) return;
+    if ((settings.drawings || []).length) { lastSnapAt = 0; remember(); }
     cancelPending();
     closeFloat();
     silently(() => { for (const o of chart.getOverlays()) if (isDrawing(o)) chart.removeOverlay({ id: o.id }); });
@@ -574,7 +673,8 @@ function createView(kc, c, host, opts) {
     const ov = chart.getOverlays({ id: selectedId })[0];
     if (!ov) { closeFloat(); return; }
     const isV = ov.name === 'vlVLine';
-    const isText = ov.name === 'vlText';
+    const isText = ov.name === 'vlText' || ov.name === 'vlNote'; // size menu = font size
+    const isZone = ov.name === 'vlZone', isAlert = ov.name === 'vlAlert', isPlan = ov.name === 'vlPlan';
     const read = () => ({ ...defaultStyle(ov.name, c), ...(chart.getOverlays({ id: selectedId })[0]?.extendData || {}) });
     const apply = (patch) => {
       const cur = read();
@@ -599,13 +699,32 @@ function createView(kc, c, host, opts) {
     for (const d of ['solid', 'dashed', 'dotted']) {
       dashSeg.append(el('button', { class: `vlc-seg-btn${cur.dash === d ? ' active' : ''}`, attrs: { type: 'button', title: d[0].toUpperCase() + d.slice(1), 'aria-label': d }, on: { click: () => { for (const b of dashSeg.children) b.classList.remove('active'); dashSeg.querySelector(`[aria-label="${d}"]`).classList.add('active'); apply({ dash: d }); } } }, icon(d, 18)));
     }
-    const labelIn = el('input', { class: 'vlc-text', attrs: { type: 'text', maxlength: '60', placeholder: isText ? 'Text' : 'Label', 'aria-label': 'Text label' }, on: { input: () => apply({ label: labelIn.value.slice(0, 60) }) } });
+    const labelIn = el('input', { class: 'vlc-text', attrs: { type: 'text', maxlength: '60', placeholder: isText ? 'Text' : isZone ? 'Label (e.g. Support)' : 'Label', 'aria-label': 'Text label' }, on: { input: () => apply({ label: labelIn.value.slice(0, 60) }) } });
     labelIn.value = cur.label || '';
     const moreBtn = el('button', { class: `vlc-ibtn${moreOpen ? ' active' : ''}`, attrs: { type: 'button', title: 'More options', 'aria-label': 'More options' }, on: { click: () => { moreOpen = !moreOpen; moreBtn.classList.toggle('active', moreOpen); more.hidden = !moreOpen; positionFloat(); } } }, icon('more', 18));
     const delBtn = iconBtn('trash', 'Delete drawing', () => { chart.removeOverlay({ id: selectedId }); closeFloat(); saveDrawings(); }, 'danger');
 
     const more = el('div', { class: 'vlc-fmore', attrs: moreOpen ? {} : { hidden: '' } });
-    if (!isV && !isText) {
+    if (isAlert) {
+      const v = ov.points?.[0]?.value;
+      more.append(
+        el('div', { class: 'vlc-fmore-title', text: 'Price alert' }),
+        el('div', { class: 'vlc-dim', text: `Fires when price ${cur.dir === 'below' ? 'falls to' : 'rises to'} ${Number.isFinite(v) ? `$${v.toFixed(2)}` : 'this level'}. Drag the line to change it; the direction updates from the current price.` }),
+        el('div', { class: 'vlc-dim', text: 'Email alerts switch on with the alerts step (next on the roadmap). Until then the line marks the level.' }),
+      );
+    } else if (isPlan) {
+      const budget = el('input', { class: 'vlc-text mono', attrs: { type: 'number', min: '0', step: '100', value: String(cur.budget ?? 1000), 'aria-label': 'Position size in dollars' }, on: { change: () => apply({ budget: Math.max(0, Number(budget.value) || 0) }) } });
+      more.append(
+        el('div', { class: 'vlc-fmore-title', text: 'Position size ($)' }),
+        budget,
+        el('div', { class: 'vlc-dim', text: 'Shares = position size ÷ entry. Drag the entry, stop or target handles to adjust.' }),
+      );
+    } else if (isZone) {
+      more.append(
+        check('Price label on axis', cur.priceTag !== false, (v) => apply({ priceTag: v })),
+        check('Show price range and %', cur.show.price, (v) => apply({ show: { price: v } })),
+      );
+    } else if (!isV && !isText) {
       more.append(
         check('Price label on axis', cur.priceTag !== false, (v) => apply({ priceTag: v })),
         el('div', { class: 'vlc-fmore-title', text: 'Line shows' }),
@@ -617,13 +736,13 @@ function createView(kc, c, host, opts) {
     } else if (isV) {
       more.append(check('Show date', cur.show.price || cur.show.days || cur.show.pct || cur.show.bars, (v) => apply({ show: { price: v, days: false, pct: false, bars: false } })));
     } else {
-      more.append(el('div', { class: 'vlc-fmore-title', text: 'Text label' }), el('div', { class: 'vlc-dim', text: 'Edit the text above; the size menu changes the font size.' }));
+      more.append(el('div', { class: 'vlc-fmore-title', text: ov.name === 'vlNote' ? 'Pinned note' : 'Text label' }), el('div', { class: 'vlc-dim', text: ov.name === 'vlNote' ? 'Edit the note above. Drag the box to move it; drag the dot to pin it to another candle.' : 'Edit the text above; the size menu changes the font size.' }));
     }
 
     const bar = el('div', { class: 'vlc-fbar' }, [
       group(color, widthSel),
-      isText ? null : group(dashSeg),
-      isText ? null : group(
+      isText || isPlan ? null : group(dashSeg),
+      isText || isPlan || isAlert ? null : group(
         toggleBtn(isV ? 'up' : 'left', isV ? 'Extend up' : 'Extend left', cur.extendLeft, (v) => apply({ extendLeft: v })),
         toggleBtn(isV ? 'down' : 'right', isV ? 'Extend down' : 'Extend right', cur.extendRight, (v) => apply({ extendRight: v })),
       ),
@@ -910,15 +1029,24 @@ function createView(kc, c, host, opts) {
       left.append(group);
     }
     left.append(el('span', { class: 'vlc-vspacer' }));
-    const lockBtn = el('button', { class: `vlc-tool${G.keepDrawing ? ' active' : ''}`, attrs: { type: 'button', title: 'Keep drawing mode: stay on the tool after each drawing', 'aria-label': 'Keep drawing mode', 'aria-pressed': String(G.keepDrawing) } }, icon(G.keepDrawing ? 'lock' : 'unlock', 22));
-    lockBtn.addEventListener('click', () => {
-      G.keepDrawing = !G.keepDrawing;
-      persistGlobal();
-      lockBtn.classList.toggle('active', G.keepDrawing);
-      lockBtn.setAttribute('aria-pressed', String(G.keepDrawing));
-      lockBtn.replaceChildren(icon(G.keepDrawing ? 'lock' : 'unlock', 22));
-    });
-    left.append(lockBtn, el('button', { class: 'vlc-tool danger', attrs: { type: 'button', title: 'Delete all drawings on this ticker', 'aria-label': 'Delete all drawings' }, on: { click: deleteAllDrawings } }, icon('trash', 22)));
+    // On/off switches for every drawing on the chart
+    const toggle = (key, iconOn, iconOff, title, after) => {
+      const b = el('button', { class: `vlc-tool vlc-tool-toggle${G[key] ? ' active' : ''}`, attrs: { type: 'button', title, 'aria-label': title, 'aria-pressed': String(!!G[key]) } }, icon(G[key] ? iconOn : iconOff, 22));
+      b.addEventListener('click', () => {
+        G[key] = !G[key];
+        persistGlobal();
+        b.classList.toggle('active', G[key]);
+        b.setAttribute('aria-pressed', String(G[key]));
+        b.replaceChildren(icon(G[key] ? iconOn : iconOff, 22));
+        after?.();
+      });
+      return b;
+    };
+    const lockBtn = toggle('keepDrawing', 'repeat', 'repeat', 'Keep drawing mode: stay on the tool after each drawing');
+    const magnetBtn = toggle('magnet', 'magnet', 'magnet', 'Snap to candles: points jump to the nearest open, high, low or close', applyDrawFlags);
+    const hideBtn = toggle('hideDrawings', 'eyeoff', 'eye', 'Hide all drawings', applyDrawFlags);
+    const lockAllBtn = toggle('lockDrawings', 'lock', 'unlock', 'Lock all drawings (no accidental moves)', applyDrawFlags);
+    left.append(magnetBtn, lockBtn, hideBtn, lockAllBtn, el('button', { class: 'vlc-tool danger', attrs: { type: 'button', title: 'Delete all drawings on this ticker', 'aria-label': 'Delete all drawings' }, on: { click: deleteAllDrawings } }, icon('trash', 22)));
   }
 
   // ----- level lines: latest saved valuation (buy-below, intrinsic value) and your average cost from Portfolio -----
@@ -940,7 +1068,7 @@ function createView(kc, c, host, opts) {
     ];
     for (const l of lines) {
       if (!Number.isFinite(l.value) || l.value <= 0) continue;
-      chart.createOverlay({ id: l.id, name: 'VL_LEVEL', paneId: 'candle_pane', lock: true, points: [{ timestamp: ts, value: l.value }], extendData: { color: l.color, label: l.label } });
+      chart.createOverlay({ id: l.id, name: 'VL_LEVEL', paneId: 'candle_pane', lock: true, points: [{ timestamp: ts, value: l.value }], extendData: { color: l.color, label: l.label }, onRightClick: (e) => { e.preventDefault?.(); return false; } });
     }
   }
 
@@ -978,6 +1106,7 @@ function createView(kc, c, host, opts) {
         id, name: 'VL_EVENT', paneId: 'candle_pane', lock: true,
         points: [{ timestamp: ts, value: list[list.length - 1].close }],
         extendData: { letter: st.letter, color: st.color, title, hover: false },
+        onRightClick: (e) => { e.preventDefault?.(); return false; },
         onClick: () => { if (/^https:\/\/www\.sec\.gov\//.test(ev.url)) window.open(ev.url, '_blank', 'noopener'); return false; },
         onMouseEnter: ({ overlay }) => { chart?.overrideOverlay({ id: overlay.id, extendData: { ...overlay.extendData, hover: true } }); return false; },
         onMouseLeave: ({ overlay }) => { chart?.overrideOverlay({ id: overlay.id, extendData: { ...overlay.extendData, hover: false } }); return false; },
@@ -1146,6 +1275,14 @@ function createView(kc, c, host, opts) {
 
   const onKey = (e) => {
     const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || '');
+    const mine = hovered || views.size === 1;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !typing && chart && mine && (e.key === 'z' || e.key === 'Z' || e.key === 'y' || e.key === 'Y')) {
+      e.preventDefault();
+      if (e.key === 'y' || e.key === 'Y' || e.shiftKey) redo(); else undo();
+      return;
+    }
+    if ((e.key === 'm' || e.key === 'M') && !typing && !e.ctrlKey && !e.metaKey && !e.altKey && chart && (hovered || views.size === 1)) { startTool(MEASURE); return; }
+    if (e.key === 'Escape' && measureId) { removeMeasure(); return; }
     if (e.key === 'Escape') {
       if (pendingId) cancelPending();
       else if (menus.some((m) => !m.menu.hidden)) closeMenus();

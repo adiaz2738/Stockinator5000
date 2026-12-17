@@ -1,4 +1,4 @@
-// KLineChart registrations for the Charts prototype: our own indicators (EMA/SMA, volume, compare) and drawing tools.
+// KLineChart registrations for the Charts: our own indicators (EMA/SMA, volume, compare) and drawing tools.
 // KLineChart's built-in line tools cannot extend each end independently, show a text label or choose what a line
 // shows, so the five tools are registered here as custom overlays whose look is driven by overlay.extendData.
 
@@ -10,7 +10,13 @@ export const TOOLS = [
   { name: 'vlVLine', label: 'Vertical line', short: 'V-line', steps: 3 },
   { name: 'vlChannel', label: 'Parallel channel', short: 'Channel', steps: 4 },
   { name: 'vlFib', label: 'Fib retracement', short: 'Fib', steps: 3 },
+  { name: 'vlZone', label: 'Range zone', short: 'Zone', steps: 3 },
+  { name: 'vlAlert', label: 'Alert line', short: 'Alert', steps: 2 },
+  { name: 'vlNote', label: 'Pinned note', short: 'Note', steps: 3 },
+  { name: 'vlPlan', label: 'Buy plan', short: 'Plan', steps: 4 },
 ];
+// Not a saved drawing: the measure tool shows a move and disappears on the next click
+export const MEASURE = { id: 'measure', overlay: 'vlMeasure', label: 'Measure ($, %, bars, days)', preset: {} };
 
 // Toolbar tools. Several tools are presets of one overlay type (a ray is a trend line extended to the right, and so on),
 // so every drawing stays editable. preset overrides the overlay's defaults; extendLeft/extendRight are screen sides.
@@ -23,9 +29,16 @@ export const TOOL_GROUPS = [
     { id: 'hray', overlay: 'vlHLine', label: 'Horizontal ray', preset: { extendLeft: false, extendRight: true } },
     { id: 'vline', overlay: 'vlVLine', label: 'Vertical line', preset: {} },
   ] },
+  { id: 'zones', label: 'Zones', tools: [{ id: 'zone', overlay: 'vlZone', label: 'Range zone (extend left/right in its options)', preset: {} }] },
   { id: 'channels', label: 'Channels', tools: [{ id: 'channel', overlay: 'vlChannel', label: 'Parallel channel', preset: {} }] },
   { id: 'fib', label: 'Fib', tools: [{ id: 'fib', overlay: 'vlFib', label: 'Fib retracement', preset: {} }] },
-  { id: 'text', label: 'Text', tools: [{ id: 'text', overlay: 'vlText', label: 'Text label', preset: {} }] },
+  { id: 'plan', label: 'Buy plan', tools: [{ id: 'plan', overlay: 'vlPlan', label: 'Buy plan (entry, stop, target)', preset: {} }] },
+  { id: 'measure', label: 'Measure', tools: [MEASURE] },
+  { id: 'alert', label: 'Alert', tools: [{ id: 'alert', overlay: 'vlAlert', label: 'Alert line', preset: {} }] },
+  { id: 'text', label: 'Text', tools: [
+    { id: 'text', overlay: 'vlText', label: 'Text label', preset: {} },
+    { id: 'note', overlay: 'vlNote', label: 'Pinned note (attached to a candle)', preset: {} },
+  ] },
 ];
 
 // Default look/behavior per tool. extendLeft/extendRight: for the vertical line they mean the top/bottom end.
@@ -36,6 +49,11 @@ export function defaultStyle(name, colors) {
   if (name === 'vlVLine') return { ...base, color: colors.text2, dash: 'dashed', extendLeft: true, extendRight: true, priceTag: false };
   if (name === 'vlFib') return { ...base, color: colors.yellow, width: 1, extendRight: true };
   if (name === 'vlChannel') return { ...base, show: { ...base.show, pct: true } };
+  if (name === 'vlZone') return { ...base, color: colors.blue, width: 1, show: { ...base.show, price: true } };
+  if (name === 'vlAlert') return { ...base, color: '#ff9f43', dash: 'dashed', width: 1.5 };
+  if (name === 'vlNote') return { ...base, color: colors.text, width: 1, label: 'Note', priceTag: false };
+  if (name === 'vlPlan') return { ...base, width: 1, priceTag: false, budget: 1000 };
+  if (name === 'vlMeasure') return { ...base, color: colors.text, priceTag: false };
   return { ...base, show: { ...base.show, pct: true, bars: true } };
 }
 
@@ -331,6 +349,127 @@ export function registerAll(kc, colors) {
     if (info) figs.push({ key: 'info', type: 'text', ignoreEvent: true, attrs: { x: right - 4, y: Math.max(coordinates[0].y, coordinates[1].y) + 8, text: info, align: 'right', baseline: 'top' }, styles: textStyles(s) });
     return figs;
   }));
+
+  // ---- Range zone: a light box between two prices (support/resistance areas). Drag a corner to resize, the inside to move.
+  kc.registerOverlay(common('vlZone', 3, ({ overlay, coordinates, bounding }) => {
+    if (coordinates.length < 2) return [];
+    const s = style(overlay);
+    const x0 = s.extendLeft ? 0 : Math.min(coordinates[0].x, coordinates[1].x);
+    const x1 = s.extendRight ? bounding.width : Math.max(coordinates[0].x, coordinates[1].x);
+    const top = Math.min(coordinates[0].y, coordinates[1].y), bottom = Math.max(coordinates[0].y, coordinates[1].y);
+    const box = [{ x: x0, y: top }, { x: x1, y: top }, { x: x1, y: bottom }, { x: x0, y: bottom }];
+    const figs = [
+      { key: 'fill', type: 'polygon', attrs: { coordinates: box }, styles: { style: 'fill', color: hexToRgba(s.color, 0.12) } },
+      { key: 'top', type: 'line', attrs: { coordinates: [box[0], box[1]] }, styles: lineStyles(s) },
+      { key: 'bottom', type: 'line', attrs: { coordinates: [box[3], box[2]] }, styles: lineStyles(s) },
+    ];
+    if (!s.extendLeft) figs.push({ key: 'l', type: 'line', ignoreEvent: true, attrs: { coordinates: [box[0], box[3]] }, styles: { ...lineStyles(s), size: Math.max(1, s.width - 0.5) } });
+    if (!s.extendRight) figs.push({ key: 'r', type: 'line', ignoreEvent: true, attrs: { coordinates: [box[1], box[2]] }, styles: { ...lineStyles(s), size: Math.max(1, s.width - 0.5) } });
+    // Label and range share one line just above the box, so they never overlap each other or a thin zone's candles
+    const [a, b] = overlay.points;
+    let range = '';
+    if (s.show.price && isNum(a?.value) && isNum(b?.value)) {
+      const lo = Math.min(a.value, b.value), hi = Math.max(a.value, b.value);
+      const pct = lo > 0 ? ((hi - lo) / lo) * 100 : null;
+      range = `${money(lo)} – ${money(hi)}${pct !== null ? `  (${pct.toFixed(1)}%)` : ''}`;
+    }
+    const caption = [s.label, range].filter(Boolean).join('  ·  ');
+    if (caption) figs.push({ key: 'info', type: 'text', ignoreEvent: true, attrs: { x: Math.max(x0, 0) + 6, y: top - 4, text: caption, align: 'left', baseline: 'bottom' }, styles: textStyles(s, s.label ? { family: "'Inter', sans-serif", size: 11, weight: 600 } : {}) });
+    return figs;
+  }));
+
+  // ---- Alert line: a full-width level. extendData.dir ('above' | 'below') says which way price must cross it; the
+  // chart sets it from the last price when the line is placed or moved. Emails come from the alerts job (roadmap step 3).
+  kc.registerOverlay(common('vlAlert', 2, ({ chart, overlay, coordinates, bounding }) => {
+    if (!coordinates.length) return [];
+    const s = style(overlay);
+    const y = coordinates[0].y;
+    const v = overlay.points[0]?.value;
+    const list = chart.getDataList();
+    const last = list.length ? list[list.length - 1].close : null;
+    const dir = s.dir || (isNum(last) && isNum(v) ? (v >= last ? 'above' : 'below') : 'above');
+    const text = `${dir === 'above' ? '▲ Alert: rises to' : '▼ Alert: falls to'} ${isNum(v) ? money(v) : ''}${s.label ? `  ·  ${s.label}` : ''}`;
+    return [
+      { key: 'line', type: 'line', attrs: { coordinates: [{ x: 0, y }, { x: bounding.width, y }] }, styles: lineStyles(s) },
+      { key: 'label', type: 'text', attrs: { x: 8, y: y - 4, text, align: 'left', baseline: 'bottom' }, styles: textStyles(s, { family: "'Inter', sans-serif", size: 11, weight: 600 }) },
+    ];
+  }));
+
+  // ---- Pinned note: a text box tied to a candle by a pointer. Point 1 = the candle, point 2 = where the box sits.
+  kc.registerOverlay(common('vlNote', 3, ({ overlay, coordinates }) => {
+    if (!coordinates.length) return [];
+    const s = style(overlay);
+    const anchor = coordinates[0];
+    const boxAt = coordinates[1] || { x: anchor.x + 40, y: anchor.y - 40 };
+    const fs = Math.round(10 + s.width * 2);
+    return [
+      { key: 'pointer', type: 'line', ignoreEvent: true, attrs: { coordinates: [boxAt, anchor] }, styles: { style: 'dashed', dashedValue: [3, 3], color: s.color, size: 1 } },
+      { key: 'dot', type: 'circle', ignoreEvent: true, attrs: { x: anchor.x, y: anchor.y, r: 3 }, styles: { style: 'fill', color: s.color } },
+      { key: 'text', type: 'text', attrs: { x: boxAt.x, y: boxAt.y, text: s.label || 'Note', align: 'center', baseline: 'middle' }, styles: textStyles(s, { family: "'Inter', sans-serif", size: fs, weight: 500, backgroundColor: 'rgba(17,23,32,0.92)', borderColor: s.color, borderSize: 1, paddingLeft: 8, paddingRight: 8, paddingTop: 4, paddingBottom: 4 }) },
+    ];
+  }));
+
+  // ---- Buy plan: click 1 = entry (and start), click 2 = stop (and end), click 3 = target. Green = reward, red = risk.
+  // Shares = position size ÷ entry (extendData.budget, editable in the drawing's options).
+  kc.registerOverlay(common('vlPlan', 4, ({ overlay, coordinates }) => {
+    if (coordinates.length < 2) return [];
+    const s = style(overlay);
+    const [pe, ps, pt] = overlay.points;
+    const x0 = Math.min(coordinates[0].x, coordinates[1].x), x1 = Math.max(coordinates[0].x, coordinates[1].x, x0 + 40);
+    const yE = coordinates[0].y, yS = coordinates[1].y, yT = coordinates[2]?.y;
+    const rect = (ya, yb) => [{ x: x0, y: ya }, { x: x1, y: ya }, { x: x1, y: yb }, { x: x0, y: yb }];
+    const green = '#00e5a0', red = '#ff4d6a';
+    const figs = [{ key: 'risk', type: 'polygon', attrs: { coordinates: rect(yE, yS) }, styles: { style: 'fill', color: hexToRgba(red, 0.14) } }];
+    if (isNum(yT)) figs.push({ key: 'reward', type: 'polygon', attrs: { coordinates: rect(yE, yT) }, styles: { style: 'fill', color: hexToRgba(green, 0.14) } });
+    figs.push({ key: 'entry', type: 'line', attrs: { coordinates: [{ x: x0, y: yE }, { x: x1, y: yE }] }, styles: { style: 'solid', color: s.color, size: 1.5 } });
+    const E = pe?.value, S = ps?.value, T = pt?.value;
+    const label = (key, y, text, color, base) => ({ key, type: 'text', ignoreEvent: true, attrs: { x: x0 + 6, y, text, align: 'left', baseline: base }, styles: textStyles({ color }, { size: 11 }) });
+    if (isNum(E) && E > 0) {
+      const shares = Math.floor((Number(s.budget) || 0) / E);
+      figs.push(label('eLbl', yE - 3, `Entry ${money(E)}${shares > 0 ? `  ·  ${shares} sh (${money(shares * E)})` : ''}${s.label ? `  ·  ${s.label}` : ''}`, s.color, 'bottom'));
+      if (isNum(S)) {
+        const riskPct = ((S - E) / E) * 100;
+        figs.push(label('sLbl', yS + (yS > yE ? 3 : -3), `Stop ${money(S)}  (${riskPct >= 0 ? '+' : ''}${riskPct.toFixed(1)}%)${shares > 0 ? `  ·  risk ${money(Math.abs(E - S) * shares)}` : ''}`, red, yS > yE ? 'top' : 'bottom'));
+      }
+      if (isNum(T) && isNum(yT)) {
+        const gainPct = ((T - E) / E) * 100;
+        const rr = isNum(S) && Math.abs(E - S) > 0 ? Math.abs(T - E) / Math.abs(E - S) : null;
+        figs.push(label('tLbl', yT + (yT > yE ? 3 : -3), `Target ${money(T)}  (${gainPct >= 0 ? '+' : ''}${gainPct.toFixed(1)}%)${rr !== null ? `  ·  R/R ${rr.toFixed(1)}` : ''}${shares > 0 ? `  ·  gain ${money(Math.abs(T - E) * shares)}` : ''}`, green, yT > yE ? 'top' : 'bottom'));
+      }
+    }
+    return figs;
+  }, {
+    // Points 2 and 3 only set a price (and point 2 the box's right edge): keep the target on the entry's time
+    performEventMoveForDrawing: ({ currentStep, points }) => { if (currentStep === 3 && points[2] && points[0]) { points[2].timestamp = points[0].timestamp; points[2].dataIndex = points[0].dataIndex; } },
+  }));
+
+  // ---- Measure (not saved): a shaded box from click 1 to click 2 with the $ / % move, bars and days
+  kc.registerOverlay(common('vlMeasure', 3, ({ chart, overlay, coordinates }) => {
+    if (coordinates.length < 2) return [];
+    const [a, b] = coordinates;
+    const [p0, p1] = overlay.points;
+    const up = isNum(p0?.value) && isNum(p1?.value) ? p1.value >= p0.value : true;
+    const color = up ? '#00e5a0' : '#ff4d6a';
+    const box = [{ x: a.x, y: a.y }, { x: b.x, y: a.y }, { x: b.x, y: b.y }, { x: a.x, y: b.y }];
+    const parts = [];
+    if (isNum(p0?.value) && isNum(p1?.value)) {
+      const d = p1.value - p0.value;
+      parts.push(`${d >= 0 ? '+' : '-'}${money(Math.abs(d))}`);
+      if (p0.value !== 0) parts.push(`${d >= 0 ? '+' : ''}${((d / p0.value) * 100).toFixed(2)}%`);
+    }
+    if (isNum(p0?.timestamp) && isNum(p1?.timestamp)) {
+      const i0 = nearestIndex(chart, p0.timestamp), i1 = nearestIndex(chart, p1.timestamp);
+      const nb = i0 !== null && i1 !== null ? Math.abs(i1 - i0) : null;
+      if (nb !== null) parts.push(`${nb} bar${nb === 1 ? '' : 's'}`);
+      const nd = Math.round(Math.abs(p1.timestamp - p0.timestamp) / DAY);
+      parts.push(`${nd} day${nd === 1 ? '' : 's'}`);
+    }
+    return [
+      { key: 'fill', type: 'polygon', ignoreEvent: true, attrs: { coordinates: box }, styles: { style: 'fill', color: hexToRgba(color, 0.14) } },
+      { key: 'diag', type: 'line', ignoreEvent: true, attrs: { coordinates: [a, b] }, styles: { style: 'dashed', dashedValue: [4, 4], color, size: 1 } },
+      { key: 'info', type: 'text', ignoreEvent: true, attrs: { x: (a.x + b.x) / 2, y: up ? Math.min(a.y, b.y) - 6 : Math.max(a.y, b.y) + 6, text: parts.join('  ·  '), align: 'center', baseline: up ? 'bottom' : 'top' }, styles: textStyles({ color }, { size: 12, weight: 600 }) },
+    ];
+  }, { needDefaultYAxisFigure: false }));
 
   // Filing event marker (earnings release, 10-K, 10-Q): a small letter tag along the bottom of the price pane at the
   // filing date. Hover shows what it is; click opens the filing on SEC.gov (handled by the chart). Not a drawing.
