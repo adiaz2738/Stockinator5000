@@ -2,6 +2,7 @@
 // latest saved valuation. Sorted with the closest-to-buy-zone first. Read-only market data.
 
 import { subscribeQuotes, onStreamStatus, streamStatus } from './schwab-stream.js';
+import { renderAlertsCard } from './alerts.js';
 
 const NEAR_PCT = 10; // "near" = within 10% above the buy-below price
 let cleanup = null;
@@ -36,7 +37,7 @@ function zone(d) {
   return null;
 }
 
-export function renderWatchlist(container, { onOpenFilings, onValue }) {
+export function renderWatchlist(container, { onOpenFilings, onValue, onOpenChart }) {
   disposeWatchlist();
   let items = [];
   let schwabState = 'ok';
@@ -86,7 +87,8 @@ export function renderWatchlist(container, { onOpenFilings, onValue }) {
 
   const tableCard = el('div', { cls: 'card' }, [el('div', { cls: 'empty-state', text: 'Loading…' })]);
   const foot = el('div', { cls: 'disclaimer' });
-  container.replaceChildren(el('div', { cls: 'wl-page' }, [addCard, tableCard, foot]));
+  const alertsCard = renderAlertsCard({ onOpenChart });
+  container.replaceChildren(el('div', { cls: 'wl-page' }, [addCard, tableCard, foot, alertsCard.node]));
 
   // ----- data -----
   const priceOf = (it) => live.get(it.ticker)?.last ?? it.quote?.last ?? null;
@@ -221,6 +223,7 @@ export function renderWatchlist(container, { onOpenFilings, onValue }) {
 
   cleanup = () => {
     destroyed = true;
+    alertsCard.dispose();
     clearTimeout(waitTimer);
     cancelAnimationFrame(raf);
     offStatus();

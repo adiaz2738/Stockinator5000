@@ -29,7 +29,10 @@ Set in `.env.local` for localhost and in Vercel → Settings → Environment Var
 | `FMP_API_KEY` | ticker name lookup and price fallback |
 | `SCHWAB_APP_KEY`, `SCHWAB_APP_SECRET`, `SCHWAB_CALLBACK_URL` | Schwab Trader API (callback is the live https URL) |
 | optional | `DAILY_STORY_LIMIT` (5), `DAILY_NEWS_LIMIT` (10), `COOKIE_DOMAIN` (unset = host-only cookie) |
-| planned | `RESEND_API_KEY` for alert emails (step 1 of the roadmap) |
+| `RESEND_API_KEY` | Resend API key for the morning email (Resend → API keys → Create, name it "Stockinator", Sending access). Separate from Financinator's key so either can be revoked alone |
+| `ALERT_EMAIL_TO` | where the morning email goes. With the default sender this must be the email the Resend account signed up with |
+| `ALERT_EMAIL_FROM` | optional. The "From" line, as `Name <address>`. Unset = `Stockinator <onboarding@resend.dev>`, Resend's shared test sender (no domain needed, but it only delivers to the Resend account's own email). To send anywhere else, use an address on a domain verified in Resend, e.g. `Stockinator <alerts@your-verified-domain.com>` |
+| `CRON_SECRET` | random string, 32+ characters; Vercel sends it to `/api/cron` so only the scheduler (or you, logged in) can run jobs |
 
 After adding a variable in Vercel, redeploy for it to take effect.
 

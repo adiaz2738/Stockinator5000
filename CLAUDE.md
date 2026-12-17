@@ -10,7 +10,7 @@ Read this first, then [docs/README.md](docs/README.md) for the full docs.
 - **Design changes:** show the options (a quick mock or a clear description) and wait for a pick before changing the site.
 - **Keep it short and plain.** At most one question at a time.
 - **After every change:** run `node --check` on each changed `.js` file, then give a short numbered **localhost test list** and a **one-line commit message**.
-- **Anthony commits and pushes himself.** Never commit, push, merge, or open PRs unless he asks in that message.
+- **Claude commits and pushes** (Anthony's rule since Dec 16, 2026): after a change passes its checks, commit with a short message and push to `main` (Vercel deploys from it). Still no merging of others' work or force-pushes.
 - **Settings stay his:** don't change Vercel, Schwab, FMP or Resend settings or env vars. Name any new env var; he adds it to `.env.local` and Vercel.
 - **Database:** Neon is connected, so reading data and running needed SQL is fine. Destructive SQL (DELETE, DROP, TRUNCATE, UPDATE of real data) only when he asks for it.
 - **No workarounds for blocked actions.** Say what's blocked; he does it.
@@ -27,9 +27,9 @@ Read this first, then [docs/README.md](docs/README.md) for the full docs.
 ## Map
 
 ```
-api/                 5 serverless functions (Vercel Hobby allows 12): auth, company, market, saved, schwab
+api/                 6 serverless functions (Vercel Hobby allows 12): auth, company, market, saved, schwab, cron
 api/_handlers/       one file per endpoint, grouped into those functions; vercel.json rewrites /api/x -> /api/<group>?resource=x
-api/_*.js            helpers (underscore = not deployed as a function): _db, _auth, _env, _sec, _statements, _schwab, _portfolio, _fmp
+api/_*.js            helpers (underscore = not deployed as a function): _db, _auth, _env, _sec, _statements, _schwab, _portfolio, _fmp, _alerts
 public/index.html    single page shell + nav
 public/src/app.js    router (/calculator, /reverse, /filings, /valuations, /watchlist, /portfolio, /charts, /chart/TICKER, /screener, /schwab)
 public/src/*.js      one module per page; chart-*.js = charts; screener-rules.js = rules engine
@@ -50,4 +50,4 @@ New endpoint = handler in `api/_handlers/` + register it in a group's `HANDLERS`
 
 ## Where things stand
 
-See [docs/ROADMAP.md](docs/ROADMAP.md) → *Next up*. As of Dec 2026 the next build is **step 1: alerts, morning email and weekly auto-refresh**.
+See [docs/ROADMAP.md](docs/ROADMAP.md) → *Next up*. Alerts and the 6am morning email are built (Dec 2026; live once its env vars are in Vercel). The next build is the **options chain view**.

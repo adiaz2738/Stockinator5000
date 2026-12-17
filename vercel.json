@@ -5,6 +5,9 @@
     },
     "api/market.js": {
       "maxDuration": 30
+    },
+    "api/cron.js": {
+      "maxDuration": 300
     }
   },
   "rewrites": [
@@ -73,12 +76,26 @@
       "destination": "/api/market?resource=treasury"
     },
     {
+      "source": "/api/alerts",
+      "destination": "/api/market?resource=alerts"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/$1"
     },
     {
       "source": "/(.*)",
       "destination": "/index.html"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron?job=morning",
+      "schedule": "0 14 * * *"
+    },
+    {
+      "path": "/api/cron?job=screener",
+      "schedule": "0 10 * * *"
     }
   ]
 }

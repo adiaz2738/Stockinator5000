@@ -110,6 +110,7 @@ function render(prefill) {
   } else if (route === '/watchlist') {
     renderWatchlist(app, {
       onOpenFilings: (t) => navigate(`/filings?ticker=${encodeURIComponent(t)}`),
+      onOpenChart: (t) => navigate(`/chart/${encodeURIComponent(t)}`),
       onValue: (ticker, companyName) => {
         try { sessionStorage.setItem(FILINGS_PREFILL_KEY, JSON.stringify({ ticker, companyName: companyName || undefined })); } catch (err) { /* ignore */ }
         navigate('/calculator');

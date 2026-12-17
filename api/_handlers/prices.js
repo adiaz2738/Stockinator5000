@@ -77,7 +77,7 @@ function utcMidnightOfNyDate(ms) {
 
 // Schwab candles -> bars. Unusable rows are skipped (not invented). Daily candles are stamped at midnight Central time,
 // so they're re-stamped to UTC midnight of their trading date.
-function normaliseSchwab(candles, daily) {
+export function normaliseSchwab(candles, daily) {
   const out = new Map();
   for (const k of Array.isArray(candles) ? candles : []) {
     const t = daily ? utcMidnightOfNyDate(num(k.datetime) + 6 * 3600 * 1000) : num(k.datetime);
@@ -87,7 +87,7 @@ function normaliseSchwab(candles, daily) {
   return [...out.values()].sort((a, b) => a.t - b.t);
 }
 
-async function schwabHistory(ticker, params) {
+export async function schwabHistory(ticker, params) {
   const qs = new URLSearchParams({ symbol: toSchwabSymbol(ticker), ...params });
   try {
     return await schwabGet(`${MARKET_BASE}/pricehistory?${qs}`);

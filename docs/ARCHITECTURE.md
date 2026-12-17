@@ -30,18 +30,19 @@ The app will live at **stocks.financinator.online**, a subdomain of the existing
 - The login cookie is **host-only** for now: the browser sends it only to `stocks.financinator.online`, so it is never shared with Financinator
 - An optional **`COOKIE_DOMAIN`** env var (unset by default) adds a `Domain=` attribute to the session cookie. Setting it to `.financinator.online` would share one login across subdomains later, as a config change rather than a code change
 - Sharing a login is not free: Financinator is in production, so it would have to be changed to accept the same cookie, both apps would then share **one `SESSION_SECRET`**, and a leak or misconfiguration in either app would expose both (one shared failure point). Keep the cookie host-only unless that trade is clearly worth it
-- **Route grouping (Vercel Hobby allows 12 functions per deployment; every non-underscore file in `api/` is one):** endpoints live in `api/_handlers/` and are served by 5 grouped functions: `auth.js`, `company.js` (filings, statements, narrative, news), `saved.js` (valuations, reverse), `market.js` (prices, ticker, watchlist), `schwab.js`. `vercel.json` rewrites the public URLs (e.g. `/api/filings` → `/api/company?resource=filings`), so browser code uses the same URLs as before. New endpoints go into an existing group
+- **Route grouping (Vercel Hobby allows 12 functions per deployment; every non-underscore file in `api/` is one):** endpoints live in `api/_handlers/` and are served by 6 grouped functions: `auth.js`, `company.js` (filings, statements, narrative, news), `saved.js` (valuations, reverse), `market.js` (prices, ticker, watchlist, alerts), `schwab.js`, `cron.js` (scheduled jobs). `vercel.json` rewrites the public URLs (e.g. `/api/filings` → `/api/company?resource=filings`), so browser code uses the same URLs as before. New endpoints go into an existing group
 - Helper modules in `api/` must be **prefixed with an underscore** (`_db.js`, `_auth.js`, `_sec.js`, `_fmp.js`). Vercel deploys every other file in `api/` as a public endpoint, so an un-prefixed helper would become one
 
-**Current API groups** (5 of the 12 functions Vercel Hobby allows; every non-underscore file in `api/` is one):
+**Current API groups** (6 of the 12 functions Vercel Hobby allows; every non-underscore file in `api/` is one):
 
 | Function | Handlers (`api/_handlers/`) | Public URLs |
 |---|---|---|
 | `auth.js` | (inline) | `/api/auth` |
 | `company.js` | filings, statements, narrative, news, sections, screener, events | `/api/filings`, `/api/statements`, … `/api/events` |
-| `market.js` | prices, ticker, watchlist, treasury | `/api/prices`, `/api/ticker`, `/api/watchlist`, `/api/treasury` |
+| `market.js` | prices, ticker, watchlist, treasury, alerts | `/api/prices`, `/api/ticker`, `/api/watchlist`, `/api/treasury`, `/api/alerts` |
 | `saved.js` | valuations, reverse, portfolio, chartstate | `/api/valuations`, `/api/reverse`, `/api/portfolio`, `/api/chartstate` |
 | `schwab.js` | (inline) | `/api/schwab/:action` |
+| `cron.js` | (inline; jobs in `api/_alerts.js` and the screener handler) | `/api/cron?job=morning` \| `screener` (Vercel cron, `CRON_SECRET`) |
 
 A new endpoint = a handler file in `api/_handlers/`, registered in one group's `HANDLERS`, plus a rewrite in `vercel.json` (above the `/api/(.*)` catch-all).
 
@@ -163,6 +164,14 @@ News context for why a stock has been moving. It is kept visually and textually 
 - **Adding a drawing tool:** `TOOLS` + `TOOL_GROUPS` + `defaultStyle` + `kc.registerOverlay` in chart-overlays.js; an icon in `ICONS` and any special options in `buildFloat` in chart-view.js.
 - Right-click on any overlay must call `preventDefault()` in `onRightClick` (KLineChart deletes the overlay otherwise).
 
+### Alerts and morning email
+
+`api/cron.js` runs two Vercel cron jobs (schedules in `vercel.json`, UTC; Hobby runs each at most once a day, at some point in the hour):
+- `morning` (`0 14 * * *` = 6–7am PST; 7–8am in daylight time) → `runMorning` in `api/_alerts.js`: Schwab status, watchlist quotes, buy-below check, alert-line check (5-minute Schwab bars since the line's `extendData.setAt`, at most 10 days back), positions, fills (`/trader/v1/orders?status=FILLED`, closed since the last good run), News tab summaries from the last day, then one Resend email. Email is sent first; fired alerts are recorded only after it succeeds, so a failed send retries tomorrow.
+- `screener` (`0 10 * * *`) → `scheduledRefresh` in the screener handler: re-pulls metrics older than 6.5 days within a 240s budget, builds when all are newer than the dataset, then fills industries. Resumes the next night if it runs out of time.
+- Repeat guard: `alert_state` keys. `buy:TICKER:valuationId` (cleared when price is back above buy-below), `line:TICKER:dir:level` (never cleared; moving the line changes the key), `schwab:<expiry>`.
+- `GET /api/alerts` feeds the Alerts card on the Watchlist page (`public/src/alerts.js`); `POST ?action=preview` builds the email without sending or changing state; `POST ?action=test` sends a test email.
+
 ### Installable app (PWA)
 
 `public/manifest.webmanifest` (opens `/portfolio`), `public/sw.js` (caches **icons only**: app files keep the same names when they change, so caching them would serve stale code), icons in `public/icons/` made from `logo-512.png`.
@@ -173,7 +182,7 @@ News context for why a stock has been moving. It is kept visually and textually 
 
 Every table is created by its route on first use (`CREATE TABLE IF NOT EXISTS`, `ALTER TABLE … ADD COLUMN IF NOT EXISTS`), so the code is the source of truth. `user_id` is always the server-side constant `'local'`.
 
-Tables added after the original schema below: `watchlist`, `schwab_tokens`, `price_history`, `screener_metrics`, `screener_dataset`, `screener_industry`, `screener_screens`, `treasury_rate`, `portfolio_accounts`, `portfolio_settings`, `chart_state`.
+Tables added after the original schema below: `watchlist`, `schwab_tokens`, `price_history`, `screener_metrics`, `screener_dataset`, `screener_industry`, `screener_screens`, `treasury_rate`, `portfolio_accounts`, `portfolio_settings`, `chart_state`, `alert_log`, `alert_state`, `job_runs`.
 
 All tables carry a `user_id`. Today it is the constant `'local'`, set server-side and never read from the client; it would become the managed provider's session-derived id if the app ever goes multi-user.
 

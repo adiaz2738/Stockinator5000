@@ -6,7 +6,7 @@ Why things are the way they are, and the traps already found. Newest topics are 
 
 ## Working agreements
 
-- Anthony commits and pushes; Claude never does unless asked in that message. Vercel, Schwab, FMP and Resend settings and env vars stay his.
+- Claude commits and pushes to `main` after each checked change (Anthony's rule since Dec 16, 2026). Vercel, Schwab, FMP and Resend settings and env vars stay his.
 - Neon is connected to Claude (Dec 2026): reads and needed SQL are fine; destructive SQL only on request.
 - Data honesty: N/A beats a guess. Root-cause a bad number before patching it.
 - New ideas are parked unless they block daily use; the order in ROADMAP.md "Next up" is agreed with Anthony.
@@ -53,6 +53,10 @@ Why things are the way they are, and the traps already found. Newest topics are 
 - Nav: one line down to 1101px (compact labels from 1450px), hamburger drawer below 1100px. Back/forward buttons only appear in the installed app.
 - Live price ticks re-render the Watchlist inside a persistent scroll container, otherwise phones lose their sideways scroll.
 
-## Email (planned)
+## Email and alerts
 
-- Resend: reuse the domain already verified for Financinator's weekly digest (account is at its domain limit); separate API key for Stockinator (`RESEND_API_KEY`).
+- Resend (Dec 2026): the account is at its domain limit, so the morning email sends from Resend's shared `onboarding@resend.dev` (like Financinator's digest). That sender only delivers to the Resend account's own email, so `ALERT_EMAIL_TO` must be that address. `ALERT_EMAIL_FROM` can later point at a verified domain without a code change. Separate API key for Stockinator (`RESEND_API_KEY`).
+- One email a day (Dec 2026 decision): Vercel Hobby crons run at most once a day, so alerts ride in the ~6am Pacific brief. Real-time alerts are parked until a Pro upgrade (see ROADMAP → Parked).
+- Cron times are UTC and don't follow daylight saving: `0 14 * * *` is 6–7am in winter and 7–8am in summer. Move it to `0 13 * * *` in March if the brief should land before the 6:30am open.
+- An alert line fires once. Drawings have no stable id, so the key is ticker + direction + price to the cent; dragging the line to a new level makes a new alert.
+- Crossings are checked on 5-minute bars that start after the line was set, so a touch inside the first 5 minutes can be missed; the buy-below check uses the price at check time (pre-market at 6am = Schwab's last price).

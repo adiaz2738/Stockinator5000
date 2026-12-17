@@ -326,6 +326,47 @@ async function quotesAndBuyBelow(tickers) {
 
 // ---------- Saved screens ----------
 
+// ---------- Weekly auto-refresh (run by the nightly cron in api/cron.js) ----------
+
+// Does what "Refresh data" does, within a time budget: re-pulls metrics older than staleMs, rebuilds the dataset once
+// every metric is newer than it, then looks up industries for new companies with the time left. Resumable: whatever
+// doesn't fit runs on the next night. Fresh data makes it a quick no-op, so a daily schedule refreshes about weekly.
+export async function scheduledRefresh({ budgetMs = 240 * 1000, staleMs = 6.5 * 24 * 3600 * 1000 } = {}) {
+  const started = Date.now();
+  const timeLeft = () => budgetMs - (Date.now() - started);
+  await ensureTables();
+  const rows = await sql`SELECT metric, fetched_at FROM screener_metrics`;
+  const at = Object.fromEntries(rows.map((r) => [r.metric, new Date(r.fetched_at).getTime()]));
+  const stale = METRIC_KEYS.filter((m) => !at[m] || started - at[m] > staleMs);
+  const refreshed = [];
+  // A metric takes up to about a minute; don't start one that can't finish inside the function's limit
+  for (const m of stale) {
+    if (timeLeft() < 70 * 1000) break;
+    await refreshMetric(m);
+    at[m] = Date.now();
+    refreshed.push(m);
+  }
+  const remaining = stale.filter((m) => !refreshed.includes(m));
+  let built = false;
+  if (!remaining.length) {
+    const ds = await sql`SELECT built_at FROM screener_dataset WHERE id = 1`;
+    const builtAt = ds[0] ? new Date(ds[0].built_at).getTime() : 0;
+    if (METRIC_KEYS.some((m) => at[m] > builtAt) && timeLeft() > 30 * 1000) {
+      await build();
+      built = true;
+    }
+  }
+  let industries = null;
+  if (!remaining.length) {
+    for (let stalls = 0; timeLeft() > 30 * 1000 && stalls < 3;) {
+      industries = await fillIndustries();
+      if (!industries.remaining) break;
+      stalls = industries.looked ? 0 : stalls + 1;
+    }
+  }
+  return { refreshed, remaining, built, industriesRemaining: industries?.remaining ?? null, ms: Date.now() - started };
+}
+
 function cleanScreenName(v) {
   return typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').slice(0, 60) : '';
 }
