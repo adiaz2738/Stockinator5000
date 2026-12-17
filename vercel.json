@@ -80,6 +80,10 @@
       "destination": "/api/market?resource=alerts"
     },
     {
+      "source": "/api/home",
+      "destination": "/api/market?resource=home"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/$1"
     },

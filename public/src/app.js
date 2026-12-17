@@ -8,10 +8,12 @@ import { renderSchwab, updateSchwabNav } from './schwab.js';
 import { renderWatchlist, disposeWatchlist } from './watchlist.js';
 import { renderScreener, disposeScreener } from './screener.js';
 import { renderPortfolio, disposePortfolio } from './portfolio.js';
+import { renderHome, disposeHome } from './home.js';
 
 const app = document.getElementById('app');
 const loginScreen = document.getElementById('login-screen');
 const signOutBtn = document.getElementById('signout');
+const tabHome = document.getElementById('tab-home');
 const tabCalc = document.getElementById('tab-calculator');
 const tabReverse = document.getElementById('tab-reverse');
 const tabFilings = document.getElementById('tab-filings');
@@ -28,7 +30,8 @@ const drawerTabs = [...document.querySelectorAll('.drawer-tab')];
 
 function setActiveTab(route) {
   tabCharts.classList.toggle('active', route === '/charts' || route.startsWith('/chart/'));
-  tabCalc.classList.toggle('active', route === '/' || route === '/calculator');
+  tabHome.classList.toggle('active', route === '/');
+  tabCalc.classList.toggle('active', route === '/calculator');
   tabReverse.classList.toggle('active', route === '/reverse');
   tabFilings.classList.toggle('active', route === '/filings');
   tabVal.classList.toggle('active', route === '/valuations');
@@ -38,7 +41,7 @@ function setActiveTab(route) {
   schwabNav.classList.toggle('active', route === '/schwab');
   for (const b of drawerTabs) {
     const r = b.dataset.route;
-    const on = r === '/charts' ? route === '/charts' || route.startsWith('/chart/') : r === '/calculator' ? route === '/' || route === '/calculator' : route === r;
+    const on = r === '/charts' ? route === '/charts' || route.startsWith('/chart/') : route === r;
     b.classList.toggle('active', on);
   }
 }
@@ -66,8 +69,9 @@ function normalizeRoute() {
   if (path === '/watchlist') return '/watchlist';
   if (path === '/screener') return '/screener';
   if (path === '/portfolio') return '/portfolio';
+  if (path === '/calculator') return '/calculator';
   if (/^\/chart\/[^/]+\/?$/.test(path)) return path.replace(/\/$/, '');
-  return '/calculator';
+  return '/'; // Home
 }
 
 // Values handed over by the Filings tab. Read once, then cleared.
@@ -95,9 +99,12 @@ function render(prefill) {
   disposeWatchlist();
   disposeScreener();
   disposePortfolio();
+  disposeHome();
   app.classList.toggle('content-wide', route === '/screener');
 
-  if (route === '/charts' || route.startsWith('/chart/')) {
+  if (route === '/') {
+    renderHome(app, { navigate });
+  } else if (route === '/charts' || route.startsWith('/chart/')) {
     let ticker;
     if (route.startsWith('/chart/')) {
       try { ticker = decodeURIComponent(route.slice('/chart/'.length)); } catch (err) { ticker = ''; }
@@ -198,6 +205,7 @@ drawerScrim.addEventListener('click', closeDrawer);
 document.getElementById('drawer-close').addEventListener('click', closeDrawer);
 for (const b of drawerTabs) b.addEventListener('click', () => { closeDrawer(); navigate(b.dataset.route); });
 
+tabHome.addEventListener('click', () => navigate('/'));
 tabCalc.addEventListener('click', () => navigate('/calculator'));
 tabReverse.addEventListener('click', () => navigate('/reverse'));
 tabFilings.addEventListener('click', () => navigate('/filings'));

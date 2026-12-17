@@ -29,7 +29,7 @@ const FUND_TYPES = new Set(['MUTUAL_FUND', 'ETF', 'COLLECTIVE_INVESTMENT', 'INDE
 
 // Every position as a lot { accountKey, symbol, description, quantity, price, value, cost, dayChange, kind }, plus
 // accounts { key, label, cash, source }
-function buildModel(data) {
+export function buildModel(data) {
   const accounts = [];
   const lots = [];
   const q = data.quotes || {};
@@ -74,7 +74,7 @@ function buildModel(data) {
 }
 
 // Same symbol (or, with no symbol, same description) = one holding
-function mergeHoldings(lots) {
+export function mergeHoldings(lots) {
   const map = new Map();
   for (const l of lots) {
     const k = l.symbol ? `s:${l.symbol}` : `d:${descKey(l.description)}`;

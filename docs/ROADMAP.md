@@ -14,6 +14,7 @@ What's built, what's next, and what's parked. Technical details live in [ARCHITE
 
 ## Parked
 
+- **Home page headlines**: market news on Home once a reliable source is picked (the Home page has no headlines yet)
 - In-app AI chat (costliest feature; needs a message cap)
 - Filings quality extras: ROIC, owner earnings, stock-based comp % of revenue, goodwill % of assets
 - Custom growth calculations in Statements (total and yearly growth from any chosen period)
@@ -30,6 +31,7 @@ What's built, what's next, and what's parked. Technical details live in [ARCHITE
 
 | Area | State |
 |---|---|
+| **Home page** (`/`, Dec 2026) | **Done.** The app opens here (Calculator moved to `/calculator`). Dow / S&P 500 / Nasdaq 100 / VIX cards from Schwab (`/api/home`) that switch one intraday 5-minute chart, an Alerts panel (fired alerts from `alert_log`, "new" since the last visit), portfolio summary + top holdings (same model as Portfolio), buy zone (watchlist names closest to buy-below). Refreshes every minute while the market is open |
 | **Phase 1 — DCF Calculator** | **Done.** Calculator, step-by-step breakdown, saved valuations (Neon), FMP ticker auto-fill for company name, logo/branding |
 | **Reverse DCF page** | **Done.** "What is the price assuming?" Separate from the forward calculator: implied growth (Panel A) and required operating margin (Panel B). Saved to the `reverse_dcf` table |
 | **Filings tab** (was Phase 2/3) | **Done.** SEC EDGAR XBRL data, 10-year metrics table, screener scorecard, trend charts, Send to Calculator, Neon cache |

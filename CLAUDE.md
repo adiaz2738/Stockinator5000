@@ -31,7 +31,7 @@ api/                 6 serverless functions (Vercel Hobby allows 12): auth, comp
 api/_handlers/       one file per endpoint, grouped into those functions; vercel.json rewrites /api/x -> /api/<group>?resource=x
 api/_*.js            helpers (underscore = not deployed as a function): _db, _auth, _env, _sec, _statements, _schwab, _portfolio, _fmp, _alerts
 public/index.html    single page shell + nav
-public/src/app.js    router (/calculator, /reverse, /filings, /valuations, /watchlist, /portfolio, /charts, /chart/TICKER, /screener, /schwab)
+public/src/app.js    router (/ = Home, /calculator, /reverse, /filings, /valuations, /watchlist, /portfolio, /charts, /chart/TICKER, /screener, /schwab)
 public/src/*.js      one module per page; chart-*.js = charts; screener-rules.js = rules engine
 public/src/styles.css  all styles (Financinator dark-navy tokens)
 docs/                product, roadmap, architecture, decisions, setup, design system, investing rules
