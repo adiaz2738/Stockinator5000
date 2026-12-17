@@ -1,4 +1,6 @@
 # Investment Research Tool — UI Design System & Build Spec
+
+> Original build spec (Oct 2026). The app has grown past it (Filings, Charts, Portfolio, Screener are built; nav and mobile layout changed). For exact values the live source is `public/src/styles.css`; keep using these tokens and this look for anything new.
 *Extends Financinator 5000 design language. All new components must match this system exactly.*
 
 ---

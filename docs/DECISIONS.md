@@ -1,0 +1,58 @@
+# Stockinator 5000 — Decisions and gotchas
+
+Why things are the way they are, and the traps already found. Newest topics are not necessarily last; grouped by area. Add to this when something non-obvious is learned.
+
+---
+
+## Working agreements
+
+- Anthony commits and pushes; Claude never does unless asked in that message. Vercel, Schwab, FMP and Resend settings and env vars stay his.
+- Neon is connected to Claude (Dec 2026): reads and needed SQL are fine; destructive SQL only on request.
+- Data honesty: N/A beats a guess. Root-cause a bad number before patching it.
+- New ideas are parked unless they block daily use; the order in ROADMAP.md "Next up" is agreed with Anthony.
+- Repo moved to `E:\Projects\stockinator5000` (Dec 2026). GitHub: `adiaz2738/stockinator5000`. Pushing to `main` deploys to Vercel.
+
+## Hosting / API
+
+- Vercel Hobby allows 12 functions per deployment; every non-underscore file in `api/` counts. Endpoints are grouped into 5 functions and routed by `vercel.json` rewrites. Helpers must be underscore-prefixed or they become public endpoints.
+- `.env.local` is loaded by `api/_env.js` for `vercel dev` (never overrides a variable already set; skipped on real deployments). The Vercel project has no "Development" env vars, so localhost uses only `.env.local` — its login password can differ from the live site's.
+- Login lockout: 5 failures per IP in 15 minutes (`login_attempts`). Localhost is IP `::1`.
+
+## SEC data
+
+- IPO companies have no XBRL until their first 10-K; Filings reads the prospectus (424B4 / S-1) tables instead and labels it.
+- Per-share-class companies (Visa, Berkshire) report EPS/shares per class or per Class-A equivalent with custom tags, so share-based metrics are N/A (parked fix: cover-page share counts).
+- Screener sanity checks exist because XBRL frames contain unit mistakes: share count from NI ÷ EPS, gross margin > 100% → N/A, net margin dropped for currency-mismatch filers.
+
+## Schwab
+
+- Symbols: Schwab writes share classes with a slash (`BRK/B`); the app, SEC and Vanguard files use a dot or space. Convert with `toSchwabSymbol` for quotes, price history and the streamer; map back on the way out.
+- `averagePrice` of 0 means Schwab has no cost basis (e.g. shares transferred in). Treat it as missing, never as $0.
+- Account `type` is only CASH or MARGIN — an IRA shows as "Cash" or "Margin". Users name accounts via `label_map`.
+- The refresh token expires after 7 days; the only fix is logging in again. Connect on the live site (Schwab needs the https callback); localhost shares the same tokens through Neon.
+- Mutual-fund "previous close" on weekends can span two days, so "Today" can look large on Saturdays.
+
+## Portfolio imports
+
+- Fidelity's positions CSV includes accounts linked into Fidelity from other brokers, but their numbers can be months old (the linked Vanguard data was from Feb 2025). A linked copy never overwrites a direct Vanguard import of the same account.
+- Vanguard's `OfxDownload.csv` has positions + transactions and no cost-basis column; its position list can lag a transfer by days (cash that already moved may still be listed — use "Edit cash").
+- Brokers don't carry per-lot cost basis on IRA transfers (no tax reporting in IRAs), so Schwab shows "Incomplete". Hand-entered costs fill the gap and only apply while the share count matches.
+- Only the last 4 digits of account numbers are stored; owner names are stripped.
+
+## Charts
+
+- Drawings and chart settings: localStorage first (fast, offline), mirrored to Neon `chart_state`. Conflict rule: newest change wins; a device's first upload uses time 1 so a fresh device can't wipe another's drawings.
+- KLineChart deletes an overlay on right-click by default; every `createOverlay` passes `onRightClick` that calls `preventDefault()`. Right-click opens the drawing's options instead.
+- Alert lines (`vlAlert`) store the price (`points[0].value`) and direction (`extendData.dir`, set from the last price when placed or moved). The alerts job (ROADMAP step 1) reads them from `chart_state`.
+- Measure is never saved. Undo/redo keeps up to 100 snapshots per ticker per page load.
+- Filing markers come from SEC submissions: 8-K with Item 2.02 = earnings (E), 10-K/20-F/40-F (K), 10-Q (Q).
+
+## App shell
+
+- The service worker caches icons only: app files keep the same names when they change, so caching them would serve stale code after a deploy.
+- Nav: one line down to 1101px (compact labels from 1450px), hamburger drawer below 1100px. Back/forward buttons only appear in the installed app.
+- Live price ticks re-render the Watchlist inside a persistent scroll container, otherwise phones lose their sideways scroll.
+
+## Email (planned)
+
+- Resend: reuse the domain already verified for Financinator's weekly digest (account is at its domain limit); separate API key for Stockinator (`RESEND_API_KEY`).
