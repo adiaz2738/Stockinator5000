@@ -9,7 +9,7 @@ Read this first, then [docs/README.md](docs/README.md) for the full docs.
 - **Talk first, one thing at a time.** For anything big, give a short plan and wait for OK. Small fixes: just do them.
 - **Design changes:** show the options (a quick mock or a clear description) and wait for a pick before changing the site.
 - **Keep it short and plain.** At most one question at a time.
-- **After every change:** run `node --check` on each changed `.js` file, then give a short numbered **localhost test list** and a **one-line commit message**.
+- **After every change:** run `node --check` on each changed `.js` file, then give a short numbered **test list** and a **one-line commit message**. When Claude pushed from the cloud (not his local folder), the test list is for the live site (stockinator5000.vercel.app), not localhost.
 - **Claude commits and pushes** (Anthony's rule since Dec 16, 2026): after a change passes its checks, commit with a short message and push to `main` (Vercel deploys from it). Still no merging of others' work or force-pushes.
 - **Settings stay his:** don't change Vercel, Schwab, FMP or Resend settings or env vars. Name any new env var; he adds it to `.env.local` and Vercel.
 - **Database:** Neon is connected, so reading data and running needed SQL is fine. Destructive SQL (DELETE, DROP, TRUNCATE, UPDATE of real data) only when he asks for it.
