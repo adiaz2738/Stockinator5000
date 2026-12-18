@@ -729,6 +729,72 @@ function headerCard(data, { onRefresh, onSend, onSendReverse, onWatch, onOpenVal
   ]);
 }
 
+// ---------- Funds and indexes (no 10-K, so no Buffett metrics) ----------
+
+const isFundLike = (data) => data?.kind === 'fund' || data?.kind === 'index';
+
+function fundCard(data, { onWatch, onLoadTicker }) {
+  const q = data.quote;
+  const money = (n) => (isNum(n) ? n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : NA);
+  const meta = (label, value, cls = '') => el('div', { class: 'meta-item' }, [
+    el('div', { class: 'meta-label', text: label }),
+    el('div', { class: `meta-value mono ${cls}`.trim(), text: value }),
+  ]);
+  const isFund = data.kind === 'fund';
+
+  const actions = [];
+  if (isFund) {
+    for (const link of data.fund?.links || []) actions.push(secLink(link.url, `${link.label} ↗`, 'btn btn-ghost btn-inline link-btn'));
+    const watchBtn = el('button', { class: 'btn btn-ghost btn-inline', text: '+ Watchlist', attrs: { type: 'button', title: 'Add this ticker to your watchlist' } });
+    watchBtn.addEventListener('click', async () => {
+      watchBtn.disabled = true;
+      const ok = await onWatch?.().catch(() => false);
+      watchBtn.textContent = ok ? '✓ On watchlist' : 'Could not add';
+      if (!ok) watchBtn.disabled = false;
+    });
+    actions.push(watchBtn);
+  } else if (data.trackingEtf) {
+    const etfBtn = el('button', { class: 'btn btn-primary btn-inline', text: `Load ${data.trackingEtf} (tracks this index) →`, attrs: { type: 'button' } });
+    etfBtn.addEventListener('click', () => onLoadTicker(data.trackingEtf));
+    actions.push(etfBtn);
+  }
+
+  const sub = [el('span', { class: 'mono ticker-chip', text: data.ticker || NA })];
+  const subText = isFund ? [q?.assetType, data.trustName].filter(Boolean).join(' · ') : 'Market index';
+  if (subText) sub.push(el('span', { class: 'company-sub-text', text: subText }));
+
+  const note = isFund
+    ? 'This is a fund, not a company. Funds don\u2019t file 10-Ks, so there are no Buffett metrics or statements. Their own reports are on EDGAR: N-CSR (annual report), 497K (prospectus) and N-PORT (holdings).'
+    : `Indexes don\u2019t file anything with the SEC, so there are no filings or metrics.${data.trackingEtf ? ` To see what's in it, load ${data.trackingEtf}, the ETF that tracks it.` : ''}`;
+
+  const schwabNote = data.schwab === 'not_connected' ? 'Connect Schwab to see the live price.'
+    : data.schwab === 'error' ? 'Schwab did not answer, so the live price is N/A.'
+    : !q ? 'Schwab has no quote for this symbol.' : null;
+
+  const chgCls = isNum(q?.change) ? (q.change >= 0 ? 'up' : 'down') : '';
+  const chg = isNum(q?.change) ? `${q.change >= 0 ? '+' : ''}${money(q.change)}${isNum(q.changePct) ? ` (${q.changePct >= 0 ? '+' : ''}${q.changePct.toFixed(2)}%)` : ''}` : NA;
+  const range = isNum(q?.low52) && isNum(q?.high52) ? `${money(q.low52)} – ${money(q.high52)}` : NA;
+
+  return el('div', { class: 'card' }, [
+    el('div', { class: 'company-head' }, [
+      el('div', {}, [
+        el('h1', { class: 'company-name', text: data.companyName || data.ticker || 'Unknown' }),
+        el('div', { class: 'company-sub' }, sub),
+      ]),
+      el('div', { class: 'head-actions' }, actions),
+    ]),
+    el('div', { class: 'source-banner', text: note }),
+    el('div', { class: 'meta-row fund-meta' }, [
+      meta('Last', money(q?.last)),
+      meta('Today', chg, chgCls),
+      meta('52-week range', range),
+      ...(isFund ? [meta('Dividend yield', isNum(q?.divYield) ? `${q.divYield.toFixed(2)}%` : NA)] : []),
+      ...(isFund && data.fund?.seriesId ? [meta('SEC series', data.fund.seriesId)] : []),
+    ]),
+    ...(schwabNote ? [el('div', { class: 'head-note', text: schwabNote })] : []),
+  ]);
+}
+
 // ---------- Page ----------
 
 export function renderFilings(container, { onSendToCalculator, onSendToReverse, onOpenInCharts, onOpenValuations, initialTicker }) {
@@ -741,13 +807,13 @@ export function renderFilings(container, { onSendToCalculator, onSendToReverse, 
   };
   container.replaceChildren();
 
-  const input = el('input', { attrs: { id: 'filings-q', type: 'text', autocomplete: 'off', placeholder: 'Ticker (e.g. V) or EDGAR URL', maxlength: '500', 'aria-label': 'Ticker or EDGAR URL' } });
+  const input = el('input', { attrs: { id: 'filings-q', type: 'text', autocomplete: 'off', placeholder: 'Ticker (e.g. V), ETF, index ($SPX) or EDGAR URL', maxlength: '500', 'aria-label': 'Ticker or EDGAR URL' } });
   const loadBtn = el('button', { class: 'btn btn-primary btn-inline', text: 'Load Filings', attrs: { type: 'submit' } });
   const form = el('form', { class: 'search-row' }, [el('div', { class: 'field' }, input), loadBtn]);
   const searchCard = el('div', { class: 'card' }, [
     el('div', { class: 'section-label', text: 'Company' }),
     form,
-    el('div', { class: 'search-hint', text: 'Free data from SEC EDGAR (XBRL). Annual filings only: 10-K, 40-F, 20-F.' }),
+    el('div', { class: 'search-hint', text: 'Free data from SEC EDGAR (XBRL). Annual filings only: 10-K, 40-F, 20-F. ETFs and indexes show a quote and their EDGAR links.' }),
   ]);
   const results = el('div', { class: 'filings-results' });
   const storyPane = el('div', { class: 'filings-results' });
@@ -794,6 +860,13 @@ export function renderFilings(container, { onSendToCalculator, onSendToReverse, 
     newsPane.hidden = name !== 'news';
     // A hidden pane can't hold a scroll position, so make sure the latest year is in view when it reappears
     if (name === 'metrics') resetTableScroll(results);
+    const shown = lastLoaded?.data;
+    if (isFundLike(shown) && name !== 'metrics') {
+      const what = shown.kind === 'fund' ? 'funds (they file no 10-K)' : 'indexes (they file nothing with the SEC)';
+      const pane = { statements: statementsPane, story: storyPane, news: newsPane }[name];
+      pane.replaceChildren(el('div', { class: 'card empty-state', text: `Not available for ${what}.` }));
+      return;
+    }
     const paneArgs = { ensureData, getCurrentCik: () => lastLoaded?.data.cik ?? null };
     if (name === 'statements') renderStatementsPane(statementsPane, paneArgs);
     if (name === 'story') renderStoryPane(storyPane, paneArgs);
@@ -819,7 +892,18 @@ export function renderFilings(container, { onSendToCalculator, onSendToReverse, 
     results.replaceChildren(el('div', { class: `card empty-state${isError ? ' error-state' : ''}`, text }));
   }
 
+  function showFund(data) {
+    results.replaceChildren(
+      fundCard(data, {
+        onWatch: () => addToWatchlist(String(data.ticker || '').toUpperCase()),
+        onLoadTicker: (t) => { input.value = t; load(t); },
+      }),
+      ...(data.kind === 'fund' ? [priceCard(data)] : []),
+    );
+  }
+
   function showData(data, busy = false) {
+    if (isFundLike(data)) { disposePrice(); return showFund(data); }
     results.replaceChildren(
       headerCard(data, {
         busy,
@@ -905,10 +989,12 @@ export function renderFilings(container, { onSendToCalculator, onSendToReverse, 
         else showMessage(typeof body.error === 'string' ? body.error : 'Could not load filings data', true);
         return null;
       }
+      const wasFundLike = isFundLike(lastLoaded?.data);
       lastLoaded = { q, data: body };
       rememberTicker(body.ticker);
       showData(body);
-      if (activeSubTab === 'statements') renderStatementsPane(statementsPane, { ensureData, getCurrentCik: () => lastLoaded?.data.cik ?? null });
+      if (activeSubTab !== 'metrics' && (isFundLike(body) || wasFundLike)) showSubTab(activeSubTab);
+      else if (activeSubTab === 'statements') renderStatementsPane(statementsPane, { ensureData, getCurrentCik: () => lastLoaded?.data.cik ?? null });
       return body;
     } catch (err) {
       console.error(err);

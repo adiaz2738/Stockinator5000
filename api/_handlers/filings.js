@@ -2,6 +2,7 @@ import sql from '../_db.js';
 import { requireAuth } from '../_auth.js';
 import { loadStatements, capexFromStatement, workingCapitalFromStatement, incomeFromStatement, gainEvidenceFromStatements, factsFromStatements, interimFromStatements, expenseLinesFromStatement } from '../_statements.js';
 import { resolveInput, fetchCompanyFacts, buildMetrics, findLatestAnnualFiling, findLatestProspectus, DATA_VERSION } from '../_sec.js';
+import { findFund, findIndex, liveQuote, registrantName, fundLinks } from '../_fund.js';
 
 const USER_ID = 'local';
 const CACHE_MS = 7 * 24 * 3600 * 1000;
@@ -43,6 +44,34 @@ function needsStatement(m) {
   return false;
 }
 
+// ETF / mutual fund card: no 10-K, so no metrics; name, live quote and EDGAR links instead
+async function fundResponse(ticker, fund, fallbackName) {
+  const [trustName, live] = await Promise.all([registrantName(fund.cik), liveQuote(ticker)]);
+  return {
+    kind: 'fund',
+    ticker,
+    companyName: live.quote?.description || fallbackName || trustName || ticker,
+    trustName,
+    fund: { cik: fund.cik, seriesId: fund.seriesId, classId: fund.classId, links: fundLinks(fund) },
+    schwab: live.schwab,
+    quote: live.quote,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+async function indexResponse(index) {
+  const live = await liveQuote(index.sym);
+  return {
+    kind: 'index',
+    ticker: index.sym,
+    companyName: index.name,
+    trackingEtf: index.etf,
+    schwab: live.schwab,
+    quote: live.quote,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
 function toResponse(row, cached) {
   return {
     cik: row.cik,
@@ -66,12 +95,22 @@ export default async function handler(req, res) {
   const forceRefresh = req.query?.refresh === '1';
 
   try {
+    // $SPX / ^GSPC style input is always an index
+    const prefixed = findIndex(q, { prefixOnly: true });
+    if (prefixed) return res.status(200).json(await indexResponse(prefixed));
+
     const target = await resolveInput(q);
     if (target.error === 'invalid') {
       return res.status(400).json({ error: 'Enter a valid ticker or EDGAR URL' });
     }
     if (target.error === 'not_found') {
-      return res.status(404).json({ error: 'Company not found' });
+      // Not an operating company: try SEC's fund list (ETFs, mutual funds), then the index names (SPX, NDX...)
+      const ticker = q.trim().toUpperCase();
+      const fund = await findFund(ticker).catch((err) => { console.error('fund lookup failed:', err.message); return null; });
+      if (fund) return res.status(200).json(await fundResponse(ticker, fund, null));
+      const index = findIndex(ticker);
+      if (index) return res.status(200).json(await indexResponse(index));
+      return res.status(404).json({ error: 'Not found in SEC\'s company or fund lists' });
     }
 
     await ensureTable();
@@ -127,6 +166,9 @@ export default async function handler(req, res) {
       }
     }
     if (!metrics) {
+      // Some funds (SPY and other trusts) are also on SEC's company list but file no 10-K data
+      const fund = target.ticker ? await findFund(target.ticker).catch(() => null) : null;
+      if (fund) return res.status(200).json(await fundResponse(target.ticker.toUpperCase(), fund, target.title));
       return res.status(404).json({ error: 'No financial data found for this company: no annual XBRL data and no readable IPO prospectus' });
     }
 
