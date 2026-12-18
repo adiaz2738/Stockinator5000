@@ -40,6 +40,10 @@
       "destination": "/api/company?resource=screener"
     },
     {
+      "source": "/api/search",
+      "destination": "/api/company?resource=search"
+    },
+    {
       "source": "/api/events",
       "destination": "/api/company?resource=events"
     },

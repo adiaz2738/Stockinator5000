@@ -15,7 +15,7 @@ const CIK_RE = /^\d{1,10}$/;
 let fundMap = null;
 let fundMapAt = 0;
 
-async function loadFundMap() {
+export async function loadFundMap() {
   if (fundMap && Date.now() - fundMapAt < 24 * 3600 * 1000) return fundMap;
   const res = await secFetch(FUND_TICKERS_URL);
   if (!res.ok) throw new Error(`SEC fund tickers request failed with status ${res.status}`);
@@ -49,7 +49,7 @@ export async function findFund(ticker) {
 // ---------- Indexes ----------
 
 // Schwab symbol, name, and the ETF that tracks it (null when there isn't a plain one)
-const INDEXES = {
+export const INDEXES = {
   $SPX: { name: 'S&P 500', etf: 'SPY' },
   $DJI: { name: 'Dow Jones Industrial Average', etf: 'DIA' },
   $NDX: { name: 'Nasdaq 100', etf: 'QQQ' },
@@ -57,7 +57,7 @@ const INDEXES = {
   $RUT: { name: 'Russell 2000', etf: 'IWM' },
   $VIX: { name: 'CBOE Volatility Index (VIX)', etf: null },
 };
-const ALIASES = {
+export const ALIASES = {
   SPX: '$SPX', GSPC: '$SPX', INX: '$SPX',
   DJI: '$DJI', DJIA: '$DJI', DJX: '$DJI',
   NDX: '$NDX',

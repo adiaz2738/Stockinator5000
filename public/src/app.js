@@ -9,6 +9,7 @@ import { renderWatchlist, disposeWatchlist } from './watchlist.js';
 import { renderScreener, disposeScreener } from './screener.js';
 import { renderPortfolio, disposePortfolio } from './portfolio.js';
 import { renderHome, disposeHome } from './home.js';
+import { mountNavSearch } from './nav-search.js';
 
 const app = document.getElementById('app');
 const loginScreen = document.getElementById('login-screen');
@@ -198,6 +199,7 @@ async function signOut() {
   window.location.reload();
 }
 
+mountNavSearch(document.getElementById('nav-search'), { navigate });
 signOutBtn.addEventListener('click', signOut);
 document.getElementById('drawer-signout').addEventListener('click', signOut);
 hamburger.addEventListener('click', () => (drawer.classList.contains('open') ? closeDrawer() : openDrawer()));

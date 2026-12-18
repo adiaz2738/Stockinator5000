@@ -1299,3 +1299,53 @@ table.hm-table .num { text-align: right; padding-left: 16px; }
 .hm-orders { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); margin-top: 10px; }
 .hm-orders:empty { display: none; }
 .hm-orders .hm-dot.on { background: var(--yellow); box-shadow: none; }
+
+/* ---------- Nav search (every page) ---------- */
+.nav-search { position: relative; flex: 1 1 auto; min-width: 0; max-width: 340px; margin: 0 20px; }
+.nav-search-box { position: relative; display: flex; align-items: center; }
+.nav-search-glass { position: absolute; left: 10px; color: var(--text-3); pointer-events: none; }
+.nav-search-input {
+  width: 100%; height: 34px; padding: 0 30px 0 30px; border-radius: 8px; font-size: 13px; font-family: var(--sans);
+  background: var(--bg); color: var(--text); border: 1px solid var(--border-hi); outline: none;
+}
+.nav-search-input::placeholder { color: var(--text-3); }
+.nav-search-input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-glow); }
+.nav-search-input::-webkit-search-cancel-button { display: none; }
+.nav-search-kbd {
+  position: absolute; right: 8px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border-hi);
+  color: var(--text-3); font-family: var(--mono); font-size: 11px; pointer-events: none;
+}
+.nav-search-input:focus + .nav-search-kbd { display: none; }
+.nav-search-icon {
+  display: none; width: 34px; height: 34px; border-radius: 8px; border: 1px solid var(--border-hi);
+  background: transparent; color: var(--text-2); font-size: 17px; line-height: 1; align-items: center; justify-content: center;
+}
+.nav-search-icon:hover { color: var(--blue); border-color: var(--blue); }
+.nav-search-list {
+  position: absolute; top: calc(100% + 6px); left: 0; right: 0; min-width: 300px; margin: 0; padding: 4px; list-style: none; z-index: 200;
+  background: var(--card); border: 1px solid var(--border-hi); border-radius: 8px; box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+}
+.nav-search-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.nav-search-item.active { background: var(--blue-glow); }
+.nav-search-tkr { min-width: 56px; color: var(--blue); font-size: 12px; }
+.nav-search-name { flex: 1; min-width: 0; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nav-search-kind { color: var(--text-3); font-size: 11px; white-space: nowrap; }
+.nav-search-chart {
+  padding: 2px 8px; border-radius: 5px; border: 1px solid var(--border-hi); background: transparent; color: var(--text-2); font-size: 11px;
+}
+.nav-search-chart:hover { color: var(--blue); border-color: var(--blue); }
+
+/* Tight desktop widths and phones: icon only; it opens the box across the nav */
+@media (min-width: 1101px) and (max-width: 1280px), (max-width: 600px) {
+  .nav-search { flex: 0 0 auto; max-width: none; margin: 0 8px 0 auto; position: static; }
+  .nav-search-icon { display: inline-flex; }
+  .nav-search-box { display: none; }
+  .nav-search.open .nav-search-box { display: flex; position: absolute; left: 12px; right: 12px; top: 11px; z-index: 210; }
+  .nav-search.open .nav-search-list { min-width: 0; }
+  .nav-search-kbd { display: none; }
+}
+/* Phones: the small logo leaves room for the search icon */
+@media (max-width: 600px) {
+  .brand-full { display: none; }
+  .brand-icon { display: block; }
+}
