@@ -50,7 +50,7 @@ Why things are the way they are, and the traps already found. Newest topics are 
 ## App shell
 
 - The service worker caches icons only: app files keep the same names when they change, so caching them would serve stale code after a deploy.
-- Nav: one line down to 1101px (compact labels from 1450px), hamburger drawer below 1100px. Back/forward buttons only appear in the installed app.
+- Nav: one line down to 1101px (compact labels up to 1750px, small logo up to 1450px, so the search box keeps at least ~230px; the installed app's back/forward buttons take ~85px, so check nav widths with them showing), hamburger drawer below 1100px. Back/forward buttons only appear in the installed app.
 - Live price ticks re-render the Watchlist inside a persistent scroll container, otherwise phones lose their sideways scroll.
 
 ## Email and alerts

@@ -1153,13 +1153,16 @@ html.standalone .app-history { display: inline-flex; }
 /* ---------- Mid-width windows (above the hamburger, below a full desktop): keep the nav on one line ---------- */
 .nav-tab { white-space: nowrap; }
 .brand-icon { display: none; border-radius: 6px; }
-@media (min-width: 1101px) and (max-width: 1450px) {
+@media (min-width: 1101px) and (max-width: 1750px) {
   .nav { padding: 0 14px; }
-  .brand-full, .nav-tab.disabled, .nav-tab .proto-badge, .nav-tab .tab-long { display: none; }
-  .brand-icon { display: block; }
+  .nav-tab.disabled, .nav-tab .proto-badge, .nav-tab .tab-long { display: none; }
   .nav-tabs { gap: 2px; }
   .nav-tab { padding: 6px 8px; font-size: 12.5px; }
   .nav-right { gap: 8px; }
+}
+@media (min-width: 1101px) and (max-width: 1450px) {
+  .brand-full { display: none; }
+  .brand-icon { display: block; }
 }
 
 /* ---------- Charts on phones and touch screens ---------- */
@@ -1335,8 +1338,8 @@ table.hm-table .num { text-align: right; padding-left: 16px; }
 }
 .nav-search-chart:hover { color: var(--blue); border-color: var(--blue); }
 
-/* Tight desktop widths and phones: icon only; it opens the box across the nav */
-@media (min-width: 1101px) and (max-width: 1280px), (max-width: 600px) {
+/* Tight desktop widths, small windows and phones: icon only; it opens the box across the nav */
+@media (min-width: 1101px) and (max-width: 1280px), (max-width: 760px) {
   .nav-search { flex: 0 0 auto; max-width: none; margin: 0 8px 0 auto; position: static; }
   .nav-search-icon { display: inline-flex; }
   .nav-search-box { display: none; }
