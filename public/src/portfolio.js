@@ -3,6 +3,7 @@
 // is compared with the latest saved valuation. Read-only. All text goes through textContent.
 
 import { dividendEstimate, saveSnapshot, renderHistoryCard, renderOrdersCard } from './portfolio-extras.js';
+import { nyToday, dayText, autoRefresh } from './quote-day.js';
 
 let cleanup = null;
 export function disposePortfolio() { if (cleanup) { cleanup(); cleanup = null; } }
@@ -30,7 +31,9 @@ const ACCOUNT_COLORS = ['#3b9eff', '#00e5a0', '#ffc940', '#b48cff', '#ff9f43', '
 const FUND_TYPES = new Set(['MUTUAL_FUND', 'ETF', 'COLLECTIVE_INVESTMENT', 'INDEX']);
 
 // Every position as a lot { accountKey, symbol, description, quantity, price, value, cost, dayChange, kind }, plus
-// accounts { key, label, cash, source }
+// accounts { key, label, cash, source } and sessionDay: the trading day the day changes are for (normally today).
+// A lot whose price is from another day (a mutual fund before its evening price, a stock that hasn't traded yet) gets
+// oldChange + priceDay instead of dayChange, so it never counts toward today's total.
 export function buildModel(data) {
   const accounts = [];
   const lots = [];
@@ -47,7 +50,7 @@ export function buildModel(data) {
       lots.push({
         accountKey: key, symbol: p.symbol || null, description: p.description || p.symbol || '', quantity: qty, price,
         value: isNum(price) ? price * qty : p.marketValue, cost: isNum(p.averagePrice) && p.averagePrice > 0 ? p.averagePrice * qty : null, // Schwab sends 0 when it has no cost basis
-        dayChange: isNum(p.dayProfitLoss) ? p.dayProfitLoss : null, kind: FUND_TYPES.has(p.assetType) ? 'fund' : 'stock',
+        dayChange: isNum(p.dayProfitLoss) ? p.dayProfitLoss : null, priceDay: q[p.symbol]?.day ?? null, nav: p.assetType === 'MUTUAL_FUND' || q[p.symbol]?.isFund === true, kind: FUND_TYPES.has(p.assetType) ? 'fund' : 'stock',
       });
     }
     const defaultLabel = `Schwab ${typeLabel} ···${a.last4 || '?'}`;
@@ -61,8 +64,8 @@ export function buildModel(data) {
       const quote = symbol ? q[symbol] : null;
       const price = quote?.last ?? h.lastPrice ?? null;
       const value = isNum(price) ? price * h.quantity : h.value;
-      const dayChange = isNum(quote?.last) && isNum(quote?.prevClose) ? (quote.last - quote.prevClose) * h.quantity : null;
-      lots.push({ accountKey: key, symbol, description: h.description, quantity: h.quantity, price, value, cost: isNum(h.costBasis) ? h.costBasis : null, dayChange, kind: h.kind || 'stock', unmapped: !symbol, stalePrice: !isNum(quote?.last) });
+      const dayChange = isNum(quote?.last) && isNum(quote?.change) ? quote.change * h.quantity : null;
+      lots.push({ accountKey: key, symbol, description: h.description, quantity: h.quantity, price, value, cost: isNum(h.costBasis) ? h.costBasis : null, dayChange, priceDay: quote?.day ?? null, nav: quote?.isFund === true, kind: h.kind || 'stock', unmapped: !symbol, stalePrice: !isNum(quote?.last) });
     }
     accounts.push({ key, label: a.label, cash: a.cash || 0, source: a.source, importedAt: a.importedAt, imported: true, count: (a.holdings || []).length, defaultLabel: a.defaultLabel, last4: a.last4 });
   }
@@ -72,7 +75,15 @@ export function buildModel(data) {
     const o = data.costMap?.[l.costKey];
     if (o && isNum(o.total) && Math.abs(o.quantity - l.quantity) < 0.001) { l.cost = o.total; l.costManual = true; }
   }
-  return { accounts, lots };
+  const days = lots.filter((l) => !l.nav && l.priceDay).map((l) => l.priceDay).sort();
+  const sessionDay = days[days.length - 1] || nyToday();
+  for (const l of lots) {
+    // Only positions Schwab has no quote for (options) go without a date; their day P/L is Schwab's own for this session
+    if (l.priceDay === sessionDay || (!l.nav && !l.priceDay && !(l.symbol && q[l.symbol]))) continue;
+    l.oldChange = l.dayChange;
+    l.dayChange = null;
+  }
+  return { accounts, lots, sessionDay };
 }
 
 // Same symbol (or, with no symbol, same description) = one holding
@@ -81,16 +92,26 @@ export function mergeHoldings(lots) {
   for (const l of lots) {
     const k = l.symbol ? `s:${l.symbol}` : `d:${descKey(l.description)}`;
     let h = map.get(k);
-    if (!h) { h = { key: k, symbol: l.symbol, description: l.description, kind: l.kind, lots: [], quantity: 0, value: 0, cost: 0, costKnown: true, dayChange: 0, dayKnown: false, unmapped: l.unmapped }; map.set(k, h); }
+    if (!h) { h = { key: k, symbol: l.symbol, description: l.description, kind: l.kind, lots: [], quantity: 0, value: 0, cost: 0, costKnown: true, dayChange: 0, dayKnown: false, oldChange: null, priceDay: null, unmapped: l.unmapped }; map.set(k, h); }
     h.lots.push(l);
     if ((!h.description || h.description === h.symbol) && l.description && l.description !== l.symbol) h.description = l.description;
     h.quantity += l.quantity;
     h.value += isNum(l.value) ? l.value : 0;
     if (isNum(l.cost)) h.cost += l.cost; else h.costKnown = false;
     if (isNum(l.dayChange)) { h.dayChange += l.dayChange; h.dayKnown = true; }
+    if (isNum(l.oldChange)) { h.oldChange = (h.oldChange || 0) + l.oldChange; h.priceDay = l.priceDay; }
     if (l.price !== null && l.price !== undefined) h.price = l.price;
   }
   return [...map.values()];
+}
+
+// Label for the day total: "Today" while the prices are from today, else the session's date ("Thu, Dec 24")
+export const sessionLabel = (day, today = 'Today') => (day === nyToday() ? today : dayText(day, true));
+// 'Not in Today yet: VTSAX (last price Dec 24)', or '' when every holding is counted
+export function notCountedNote(holdings, title) {
+  const old = holdings.filter((h) => !h.dayKnown && isNum(h.oldChange));
+  if (!old.length) return '';
+  return `Not in ${title} yet: ${old.map((h) => `${h.symbol || h.description} (${h.priceDay ? `last price ${dayText(h.priceDay)}` : 'no price for this day yet'})`).join(', ')}`;
 }
 
 export function renderPortfolio(container, { onOpenFilings }) {
@@ -112,7 +133,8 @@ export function renderPortfolio(container, { onOpenFilings }) {
   container.replaceChildren(el('div', { cls: 'pf-page' }, [summary, holdingsCard, history.node, el('div', { cls: 'pf-grid' }, [allocCard, importsCard]), orders.node]));
   summary.append(el('div', { cls: 'empty-state', text: 'Loading portfolio…' }));
 
-  async function load() {
+  // auto = a background refresh: a failure keeps the prices on screen (with their time), and the accounts card is left alone
+  async function load(auto = false) {
     try {
       const [res, st] = await Promise.all([fetch('/api/portfolio'), fetch('/api/schwab/status').then((r) => (r.ok ? r.json() : null)).catch(() => null)]);
       if (!res.ok) throw new Error(`status ${res.status}`);
@@ -121,14 +143,14 @@ export function renderPortfolio(container, { onOpenFilings }) {
       saveSnapshot(data);
     } catch (err) {
       console.error(err);
-      if (!destroyed) summary.replaceChildren(el('div', { cls: 'empty-state error-state', text: 'Could not load the portfolio.' }));
+      if (!destroyed && !(auto && data)) summary.replaceChildren(el('div', { cls: 'empty-state error-state', text: 'Could not load the portfolio.' }));
       return;
     }
-    if (!destroyed) render();
+    if (!destroyed) render(auto);
   }
 
-  function render() {
-    const { accounts, lots } = buildModel(data);
+  function render(auto = false) {
+    const { accounts, lots, sessionDay } = buildModel(data);
     const inView = (key) => filter === 'all' || filter === key;
     const viewLots = lots.filter((l) => inView(l.accountKey));
     const viewAccounts = accounts.filter((a) => inView(a.key));
@@ -142,6 +164,9 @@ export function renderPortfolio(container, { onOpenFilings }) {
     const gainBase = withCost.reduce((s, h) => s + h.cost, 0);
     const noCost = holdings.length - withCost.length;
 
+    const dayTitle = sessionDay === nyToday() ? 'Today’s P/L' : `P/L ${sessionLabel(sessionDay)}`;
+    const notCounted = notCountedNote(holdings, dayTitle);
+
     // ----- summary -----
     const metric = (label, value, cls = '', tip = '', sub = '') => el('div', { cls: 'pf-metric', attrs: tip ? { title: tip } : {} }, [
       el('div', { cls: 'pf-metric-label', text: label }),
@@ -149,7 +174,7 @@ export function renderPortfolio(container, { onOpenFilings }) {
       sub ? el('div', { cls: `pf-metric-sub mono ${cls}`, text: sub }) : null,
     ]);
     const sources = [];
-    if (data.schwab?.status === 'ok') sources.push('Schwab live');
+    if (data.schwab?.status === 'ok') sources.push(`Schwab, updated ${new Date(data.fetchedAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`);
     else sources.push(data.schwab?.status === 'not_connected' ? 'Schwab not connected' : 'Schwab unavailable');
     for (const a of accounts.filter((x) => x.imported)) sources.push(`${a.label} CSV ${fmtDate(a.importedAt)}`);
     const chips = el('div', { cls: 'pf-chips' }, [
@@ -172,14 +197,15 @@ export function renderPortfolio(container, { onOpenFilings }) {
       el('div', { cls: 'pf-metrics' }, [
         metric('Total value', usd(total)),
         holdings.some((h) => h.dayKnown)
-          ? metric('Today’s P/L', signedUsd(day), day >= 0 ? 'up' : 'down', 'Change since yesterday’s close, for holdings with a live price', pct(total - day > 0 ? day / (total - day) : null, 2))
-          : metric('Today’s P/L', NA),
+          ? metric(dayTitle, signedUsd(day), day >= 0 ? 'up' : 'down', ['Change since the previous close, only for holdings priced this session', notCounted].filter(Boolean).join('\n'), pct(total - day > 0 ? day / (total - day) : null, 2))
+          : metric(dayTitle, NA, '', notCounted),
         withCost.length
           ? metric('Open P/L', signedUsd(gain), gain >= 0 ? 'up' : 'down', noCost ? `Value minus cost basis. ${noCost} holding${noCost === 1 ? '' : 's'} without a cost basis ${noCost === 1 ? 'is' : 'are'} left out.` : 'Value minus cost basis', pct(gainBase > 0 ? gain / gainBase : null))
           : metric('Open P/L', NA),
         divMetric(),
         metric('Cash', usd(cash), '', 'Cash and money market funds'),
       ]),
+      notCounted ? el('div', { cls: 'pf-dim pf-notcounted', text: notCounted }) : '',
       chips,
     );
 
@@ -215,8 +241,12 @@ export function renderPortfolio(container, { onOpenFilings }) {
         el('div', { cls: 'pf-sub mono', text: `buy below ${usd(buyBelow[h.symbol])}` }),
       ]);
     };
-    // Today's P/L: dollars, with the % move under it
-    const dayCell = (d, value) => {
+    // Today's P/L: dollars, with the % move under it. A price from another day shows its % in grey with the date.
+    const dayCell = (d, value, old, oldDate) => {
+      if (!isNum(d) && isNum(old)) {
+        return el('td', { cls: 'num q-old', attrs: { title: `${signedUsd(old)}, from an earlier price. Not counted in ${dayTitle}.` } }, [
+          el('div', { text: value - old > 0 ? pct(old / (value - old), 2) : NA }), el('div', { cls: 'q-day', text: dayText(oldDate) || 'last price' })]);
+      }
       if (!isNum(d)) return el('td', { cls: 'num na', text: NA, attrs: { title: 'No live price for today' } });
       const base = value - d;
       return el('td', { cls: `num ${d >= 0 ? 'up' : 'down'}` }, [el('div', { text: signedUsd(d) }), el('div', { cls: 'pf-sub', text: base > 0 ? pct(d / base, 2) : NA })]);
@@ -239,7 +269,7 @@ export function renderPortfolio(container, { onOpenFilings }) {
           h.costKnown && h.cost > 0 && h.quantity > 0 ? el('div', { cls: 'pf-sub', text: `avg ${usd(h.cost / h.quantity)}`, attrs: { title: 'Average cost per share' } }) : null,
         ]),
         el('td', { cls: 'num' }, [el('div', { text: usd0(h.value) }), el('div', { cls: 'pf-sub', text: total > 0 ? `${((h.value / total) * 100).toFixed(1)}%` : NA, attrs: { title: 'Share of the total, cash included' } })]),
-        dayCell(h.dayKnown ? h.dayChange : null, h.value),
+        dayCell(h.dayKnown ? h.dayChange : null, h.value, h.oldChange, h.priceDay),
         el('td', { cls: `num ${g === null ? 'na' : g >= 0 ? 'up' : 'down'}`, attrs: { title: h.costKnown ? `${signedUsd(h.value - h.cost)} on a cost of ${usd(h.cost)}${h.lots.some((l) => l.costManual) ? ' (cost entered by hand)' : ''}` : 'Cost basis not available for every lot' } }, [
           el('div', { text: g === null ? NA : signedUsd(h.value - h.cost) }),
           el('div', { cls: 'pf-sub' }, [
@@ -260,7 +290,7 @@ export function renderPortfolio(container, { onOpenFilings }) {
             el('td', { cls: 'num', text: qtyFmt(l.quantity) }),
             el('td', { cls: 'num', text: usd(l.price) }),
             el('td', { cls: 'num', text: usd0(l.value) }),
-            dayCell(l.dayChange, l.value),
+            dayCell(l.dayChange, l.value, l.oldChange, l.priceDay),
             el('td', { cls: `num ${lg === null ? 'na' : lg >= 0 ? 'up' : 'down'}`, attrs: { title: isNum(l.cost) ? `Cost ${usd(l.cost)}${l.costManual ? ' (entered by hand)' : ''}` : 'No cost basis' } }, [
               el('div', { text: lg === null ? NA : signedUsd(l.value - l.cost) }),
               el('div', { cls: 'pf-sub' }, [lg === null ? null : el('span', { text: pct(lg) }), costBtn(l)]),
@@ -270,16 +300,18 @@ export function renderPortfolio(container, { onOpenFilings }) {
         }
       }
     }
+    const scrolled = holdingsCard.querySelector('.table-scroll')?.scrollLeft || 0;
     holdingsCard.replaceChildren(
       el('div', { cls: 'section-label', text: 'Holdings (same ticker merged across accounts)' }),
       holdings.length
         ? el('div', { cls: 'table-scroll' }, el('table', { cls: 'val-table pf-table' }, [
-          el('thead', {}, el('tr', {}, [th('Holding', 'symbol', false), el('th', { text: 'Accounts' }), th('Shares', 'shares'), th('Price', 'price'), th('Value', 'value', true, 'Market value, with its share of the total (cash included) under it'), th('Today’s P/L', 'day', true, 'Change since yesterday’s close'), th('Open P/L', 'gain', true, 'Value minus cost basis'), th('Vs buy-below', 'vs', false, 'Price vs the buy-below of your latest saved valuation')])),
+          el('thead', {}, el('tr', {}, [th('Holding', 'symbol', false), el('th', { text: 'Accounts' }), th('Shares', 'shares'), th('Price', 'price'), th('Value', 'value', true, 'Market value, with its share of the total (cash included) under it'), th(dayTitle, 'day', true, 'Change since the previous close. Grey with a date = that holding has no price for this day yet'), th('Open P/L', 'gain', true, 'Value minus cost basis'), th('Vs buy-below', 'vs', false, 'Price vs the buy-below of your latest saved valuation')])),
           tbody,
         ]))
         : el('div', { cls: 'empty-state', text: accounts.length ? 'No positions in these accounts, only cash.' : 'Nothing here yet. Upload a Fidelity positions CSV below, or connect Schwab.' }),
-      el('div', { cls: 'pf-dim pf-foot', text: 'Click a row for each account’s shares and cost · click a ticker to open Filings · prices are live from Schwab when available' }),
+      el('div', { cls: 'pf-dim pf-foot', text: 'Click a row for each account’s shares and cost · click a ticker to open Filings · prices are from Schwab and refresh every minute in market hours' }),
     );
+    if (scrolled) holdingsCard.querySelector('.table-scroll').scrollLeft = scrolled; // phones: a refresh keeps the sideways scroll
 
     // ----- allocation -----
     const seg = (parts) => {
@@ -298,6 +330,8 @@ export function renderPortfolio(container, { onOpenFilings }) {
       el('div', { cls: 'pf-alloc-label', text: 'By account' }), seg(byAccount), legend(byAccount),
       el('div', { cls: 'pf-alloc-label', text: 'Funds vs stocks vs cash' }), seg(byKind), legend(byKind),
     );
+
+    if (auto) return; // an upload may be in progress
 
     // ----- imports -----
     const fileInput = el('input', { attrs: { type: 'file', accept: '.csv,text/csv', hidden: '' } });
@@ -412,6 +446,7 @@ export function renderPortfolio(container, { onOpenFilings }) {
     await load();
   }
 
-  cleanup = () => { destroyed = true; history.dispose(); orders.dispose(); };
+  const stopRefresh = autoRefresh(() => load(true));
+  cleanup = () => { destroyed = true; stopRefresh(); history.dispose(); orders.dispose(); };
   load();
 }

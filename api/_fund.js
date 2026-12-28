@@ -3,7 +3,7 @@
 // For them the Filings API answers a fund card or an index card instead of "Company not found".
 
 import { secFetch } from './_sec.js';
-import { MARKET_BASE, SchwabNotConnected, schwabGet, toSchwabSymbol } from './_schwab.js';
+import { MARKET_BASE, SchwabNotConnected, schwabGet, slimQuote, toSchwabSymbol } from './_schwab.js';
 
 const FUND_TICKERS_URL = 'https://www.sec.gov/files/company_tickers_mf.json';
 const SERIES_RE = /^S\d{9}$/;
@@ -91,16 +91,12 @@ export async function liveQuote(symbol) {
     if (!d || d.invalidSymbols) return { schwab: 'ok', quote: null };
     const q = d.quote || {};
     const f = d.fundamental || {};
-    const last = num(q.lastPrice) ?? num(q.mark);
-    const prevClose = num(q.closePrice);
-    const change = last !== null && prevClose !== null ? last - prevClose : num(q.netChange);
-    const changePct = change !== null && prevClose > 0 ? (change / prevClose) * 100 : num(q.netPercentChange);
     return {
       schwab: 'ok',
       quote: {
         description: typeof d.reference?.description === 'string' ? d.reference.description : null,
         assetType: [d.assetMainType, d.assetSubType].filter((s) => typeof s === 'string').join(' / ') || null,
-        last, prevClose, change, changePct,
+        ...slimQuote(d),
         high52: num(q['52WeekHigh']), low52: num(q['52WeekLow']),
         // Schwab gives the yield in percent (0.85 = 0.85%)
         divYield: num(f.divYield), divAmount: num(f.divAmount),

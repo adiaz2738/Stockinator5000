@@ -5,8 +5,9 @@
 //   - Buy zone: watchlist names closest to their buy-below price                                -> /api/watchlist
 // Real data only: anything missing shows as — or an empty state. All text goes through textContent.
 
-import { buildModel, mergeHoldings } from './portfolio.js';
+import { buildModel, mergeHoldings, sessionLabel, notCountedNote } from './portfolio.js';
 import { saveSnapshot } from './portfolio-extras.js';
+import { nyToday, dayText, oldDay, autoRefresh } from './quote-day.js';
 
 let cleanup = null;
 export function disposeHome() { if (cleanup) { cleanup(); cleanup = null; } }
@@ -14,7 +15,6 @@ export function disposeHome() { if (cleanup) { cleanup(); cleanup = null; } }
 const SVG = 'http://www.w3.org/2000/svg';
 const SEL_KEY = 'vl.home.index';
 const SEEN_KEY = 'vl.home.alertsSeen';
-const REFRESH_MS = 60 * 1000;
 const TOP_HOLDINGS = 6;
 const TOP_ZONE = 5;
 const ALERTS_SHOWN = 5;
@@ -70,7 +70,7 @@ async function getJson(url) {
 export function renderHome(container, { navigate }) {
   disposeHome();
   let destroyed = false;
-  let timer = null;
+  let stopRefresh = null;
   let ro = null;
   let market = null;
   let sel = store(SEL_KEY) || '$SPX';
@@ -127,15 +127,17 @@ export function renderHome(container, { navigate }) {
     if (!market) { put(status); return; }
     const now = Date.now();
     let text;
-    if (market.isOpen && isNum(market.end) && market.end > now) {
+    // Schwab's isOpen can describe the whole trading day, so the session's own hours decide when it gives them
+    const open = market.isOpen && !(isNum(market.start) && now < market.start) && !(isNum(market.end) && now >= market.end);
+    if (open && isNum(market.end)) {
       const mins = Math.round((market.end - now) / 60000);
       text = `Market open · closes in ${Math.floor(mins / 60)}h ${mins % 60}m`;
-    } else if (!market.isOpen && isNum(market.start) && market.start > now) {
+    } else if (isNum(market.start) && market.start > now) {
       text = `Market opens at ${clock(market.start)}`;
     } else {
-      text = market.isOpen ? 'Market open' : 'Market closed';
+      text = open ? 'Market open' : 'Market closed';
     }
-    put(status, el('span', { cls: `hm-dot ${market.isOpen ? 'on' : ''}` }), el('span', { text }));
+    put(status, el('span', { cls: `hm-dot ${open ? 'on' : ''}` }), el('span', { text }));
   }
 
   function renderTiles() {
@@ -146,7 +148,7 @@ export function renderHome(container, { navigate }) {
     }, [
       el('span', { cls: 'hm-tile-top' }, [el('span', { cls: 'hm-tile-name', text: i.name }), el('span', { cls: 'mono hm-sym', text: i.sym })]),
       el('span', { cls: 'mono hm-tile-val', text: fmt(i.last) }),
-      el('span', { cls: `mono hm-tile-chg ${dirCls(i.change)}`, text: `${signed(i.change)} · ${signedPct(i.changePct)}${i.sym === '$VIX' && vixMood(i.last) ? ` · ${vixMood(i.last)}` : ''}` }),
+      el('span', { cls: `mono hm-tile-chg ${dirCls(i.change)}`, text: `${signed(i.change)} · ${signedPct(i.changePct)}${i.sym === '$VIX' && vixMood(i.last) ? ` · ${vixMood(i.last)}` : ''}${oldDay(i.day) ? ` · ${oldDay(i.day)}` : ''}` }),
     ])));
   }
 
@@ -160,7 +162,7 @@ export function renderHome(container, { navigate }) {
   function renderChartHead() {
     const i = indexes.find((x) => x.sym === sel);
     if (!i) return;
-    const label = chartData?.sessionDate && market && !market.isOpen ? `${i.name} · last session` : `${i.name} · today`;
+    const label = `${i.name} · ${i.day === nyToday() ? 'today' : i.day ? dayText(i.day, true) : 'last price'}`;
     put(chartTitle, 
       el('div', { cls: 'hm-muted', text: label }),
       el('div', { cls: 'mono hm-big', text: fmt(i.last) }),
@@ -198,7 +200,7 @@ export function renderHome(container, { navigate }) {
     const pad = { t: 8, b: 22, l: 0, r: 0 };
     const t0 = bars[0].t;
     const t1 = Math.max(bars[bars.length - 1].t, t0 + 6.5 * 3600000 - 5 * 60000);
-    const prev = i?.prevClose;
+    const prev = i?.day === chartData.sessionDate ? i?.prevClose : null; // only when the quote and the bars are the same day
     let lo = Math.min(...bars.map((b) => b.l));
     let hi = Math.max(...bars.map((b) => b.h));
     if (isNum(prev)) { lo = Math.min(lo, prev); hi = Math.max(hi, prev); }
@@ -293,16 +295,18 @@ export function renderHome(container, { navigate }) {
   }
 
   // ---------- Portfolio ----------
-  async function loadPortfolio() {
+  let pfLoaded = false;
+  async function loadPortfolio(auto = false) {
     let data;
     try { data = await getJson('/api/portfolio'); } catch (err) {
       console.error(err);
-      if (!destroyed) put(pfCard, head('Portfolio', 'Open Portfolio', '/portfolio'), el('div', { cls: 'empty-state error-state', text: 'Could not load the portfolio.' }));
+      if (!destroyed && !(auto && pfLoaded)) put(pfCard, head('Portfolio', 'Open Portfolio', '/portfolio'), el('div', { cls: 'empty-state error-state', text: 'Could not load the portfolio.' }));
       return;
     }
     if (destroyed) return;
+    pfLoaded = true;
     saveSnapshot(data);
-    const { accounts, lots } = buildModel(data);
+    const { accounts, lots, sessionDay } = buildModel(data);
     const holdings = mergeHoldings(lots).sort((a, b) => b.value - a.value);
     if (!holdings.length && !accounts.length) {
       put(pfCard, head('Portfolio', 'Open Portfolio', '/portfolio'), el('div', { cls: 'hm-empty', text: 'No accounts yet. Connect Schwab or import a positions file on the Portfolio page.' }));
@@ -323,25 +327,30 @@ export function renderHome(container, { navigate }) {
       return el('tr', {}, [
         el('td', { cls: 'hm-tk', text: h.symbol || h.description }),
         el('td', { cls: 'num mono', text: usd(h.price) }),
-        el('td', { cls: `num mono ${dirCls(dayPct)}`, text: signedPct(dayPct) }),
+        !h.dayKnown && isNum(h.oldChange) && h.value - h.oldChange > 0
+          ? el('td', { cls: 'num mono q-old', attrs: { title: 'From an earlier price, so it is not counted in the day total' } }, [el('div', { text: signedPct((h.oldChange / (h.value - h.oldChange)) * 100) }), el('div', { cls: 'q-day', text: dayText(h.priceDay) || 'last price' })])
+          : el('td', { cls: `num mono ${dirCls(dayPct)}`, text: signedPct(dayPct) }),
         el('td', { cls: 'num mono', text: usd(h.value) }),
         el('td', { cls: `num mono ${dirCls(pl)}`, text: isNum(pl) ? signedUsd(pl) : NA }),
       ]);
     });
+    const dayTitle = sessionLabel(sessionDay);
+    const notCounted = notCountedNote(holdings, dayTitle);
     const th = (t, num) => el('th', { cls: num ? 'num' : undefined, text: t });
     put(pfCard, 
       head('Portfolio', 'Open Portfolio', '/portfolio'),
       el('div', { cls: 'hm-metrics' }, [
         el('div', { cls: 'hm-metric' }, [el('div', { cls: 'hm-muted', text: 'Total value' }), el('div', { cls: 'mono hm-total', text: usd(total) })]),
-        metric('Today', dayKnown ? `${signedUsd(day)} · ${signedPct(total - day > 0 ? (day / (total - day)) * 100 : null)}` : NA, dayKnown ? dirCls(day) : ''),
+        metric(dayTitle, dayKnown ? `${signedUsd(day)} · ${signedPct(total - day > 0 ? (day / (total - day)) * 100 : null)}` : NA, dayKnown ? dirCls(day) : ''),
         metric('Open P/L', withCost.length ? signedUsd(gain) : NA, withCost.length ? dirCls(gain) : ''),
         metric('Cash', usd(cash)),
       ]),
       el('div', { cls: 'table-scroll' }, [el('table', { cls: 'hm-table' }, [
-        el('thead', {}, [el('tr', {}, [th('Holding'), th('Price', true), th('Today', true), th('Value', true), th('Open P/L', true)])]),
+        el('thead', {}, [el('tr', {}, [th('Holding'), th('Price', true), th(dayTitle, true), th('Value', true), th('Open P/L', true)])]),
         el('tbody', {}, rows),
       ])]),
-      holdings.length > TOP_HOLDINGS ? el('div', { cls: 'hm-foot', text: `Top ${TOP_HOLDINGS} of ${holdings.length} holdings by value` }) : null,
+      notCounted ? el('div', { cls: 'hm-foot', text: notCounted }) : null,
+      el('div', { cls: 'hm-foot', text: `${holdings.length > TOP_HOLDINGS ? `Top ${TOP_HOLDINGS} of ${holdings.length} holdings by value · ` : ''}Updated ${clock(new Date(data.fetchedAt).getTime())}` }),
       ordersLine,
     );
     loadOrderCount();
@@ -353,26 +362,29 @@ export function renderHome(container, { navigate }) {
     try {
       const data = await getJson('/api/portfolio?action=orders');
       const n = (data.open || []).length;
-      if (destroyed || !n) return;
+      if (destroyed) return;
+      if (!n) { put(ordersLine); return; }
       put(ordersLine, el('span', { cls: 'hm-dot on' }), el('span', { text: `${n} open order${n === 1 ? '' : 's'} at Schwab` }),
         el('button', { cls: 'hm-link', text: 'View', attrs: { type: 'button' }, on: { click: () => navigate('/portfolio') } }));
     } catch (err) { /* the Portfolio page shows order errors */ }
   }
 
   // ---------- Buy zone ----------
-  async function loadZone() {
+  let zoneLoaded = false;
+  async function loadZone(auto = false) {
     let data;
     try { data = await getJson('/api/watchlist'); } catch (err) {
       console.error(err);
-      if (!destroyed) put(zoneCard, head('Buy zone', 'Watchlist', '/watchlist'), el('div', { cls: 'empty-state error-state', text: 'Could not load the watchlist.' }));
+      if (!destroyed && !(auto && zoneLoaded)) put(zoneCard, head('Buy zone', 'Watchlist', '/watchlist'), el('div', { cls: 'empty-state error-state', text: 'Could not load the watchlist.' }));
       return;
     }
     if (destroyed) return;
+    zoneLoaded = true;
     const items = (data.items || [])
       .map((it) => {
         const bb = it.valuation?.buyBelow;
         const px = it.quote?.last;
-        return isNum(bb) && bb > 0 && isNum(px) ? { ticker: it.ticker, bb, px, d: ((px - bb) / bb) * 100 } : null;
+        return isNum(bb) && bb > 0 && isNum(px) ? { ticker: it.ticker, bb, px, old: oldDay(it.quote.day), d: ((px - bb) / bb) * 100 } : null;
       })
       .filter(Boolean)
       .sort((a, b) => a.d - b.d)
@@ -390,7 +402,7 @@ export function renderHome(container, { navigate }) {
         return el('li', { attrs: { title: `Open ${z.ticker} chart`, tabindex: '0' }, on: { click: () => navigate(`/chart/${encodeURIComponent(z.ticker)}`), keydown: (e) => { if (e.key === 'Enter') navigate(`/chart/${encodeURIComponent(z.ticker)}`); } } }, [
           el('div', { cls: 'hm-zone-top' }, [el('span', { cls: 'hm-tk', text: z.ticker }), el('span', { cls: `mono hm-zone-pct ${tone}`, text: z.d <= 0 ? `${Math.abs(z.d).toFixed(1)}% under` : `${z.d.toFixed(1)}% away` })]),
           el('div', { cls: 'hm-bar' }, [el('div', { cls: `hm-bar-fill ${tone}`, attrs: { style: `width:${width}%` } })]),
-          el('div', { cls: 'mono hm-muted', text: `${usd(z.px)} · buy below ${usd(z.bb)}` }),
+          el('div', { cls: 'mono hm-muted', text: `${usd(z.px)}${z.old ? ` (${z.old})` : ''} · buy below ${usd(z.bb)}` }),
         ]);
       })),
     );
@@ -405,18 +417,17 @@ export function renderHome(container, { navigate }) {
   loadPortfolio();
   loadZone();
 
-  // While the market is open, refresh the indexes and chart every minute (only when the tab is visible)
-  timer = setInterval(async () => {
-    if (destroyed || document.hidden || !market?.isOpen) { if (market && !market.isOpen) renderStatus(); return; }
-    await loadMarket();
-    if (!destroyed) loadChart();
-  }, REFRESH_MS);
+  // Everything with a price refreshes together, so no card falls behind the others
+  stopRefresh = autoRefresh(async () => {
+    await Promise.all([loadMarket(), loadPortfolio(true), loadZone(true)]);
+    if (!destroyed && indexes.length) await loadChart();
+  });
   ro = new ResizeObserver(() => { if (chartData) drawChart(); });
   ro.observe(plot);
 
   cleanup = () => {
     destroyed = true;
-    clearInterval(timer);
+    stopRefresh();
     ro.disconnect();
   };
 }

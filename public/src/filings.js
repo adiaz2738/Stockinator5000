@@ -5,6 +5,7 @@ import { mountChartView } from './chart-view.js';
 import { NO_DATA_MESSAGE } from './chart-data.js';
 import { addToWatchlist } from './watchlist.js';
 import { latestValuation } from './latest-valuation.js';
+import { oldDay } from './quote-day.js';
 
 export const FILINGS_PREFILL_KEY = 'filingsPrefill';
 const REVERSE_PREFILL_KEY = 'reversePrefill';
@@ -367,7 +368,9 @@ function valuationCard(data) {
     fetch(`/api/schwab/quotes?symbols=${encodeURIComponent(ticker)}`).then(async (r) => (r.ok ? r.json() : { status: r.status })).catch(() => null),
     treasuryRate(),
   ]).then(([q, tsy]) => {
-    const price = q?.quotes?.[ticker]?.last ?? q?.quotes?.[ticker]?.prevClose ?? null;
+    const quote = q?.quotes?.[ticker];
+    const price = quote?.last ?? quote?.prevClose ?? null;
+    const priceNote = !isNum(quote?.last) ? ' (previous close)' : oldDay(quote.day) ? ` (${oldDay(quote.day)})` : '';
     if (!isNum(price)) {
       head.lastChild.textContent = q?.status === 409 ? 'Connect Schwab to see valuation ratios' : 'Price unavailable right now';
       return;
@@ -385,7 +388,7 @@ function valuationCard(data) {
     const mcap = sharesOut && sharesOut.v > 0 ? price * sharesOut.v : null;
     const ev = isNum(mcap) && debtV !== null && cash ? mcap + debtV - cash.v : null;
     const fy = eps?.year || rev?.year || m.years[n];
-    head.lastChild.textContent = `Price ${fmtPerShare(c)(price)} · Schwab · FY${fy} figures`;
+    head.lastChild.textContent = `Price ${fmtPerShare(c)(price)}${priceNote} · Schwab · FY${fy} figures`;
     const ipoTip = preIpo ? ' Pre-IPO share count: preferred stock and convertible notes convert at the IPO, so this is not reliable until the first 10-Q.' : '';
     const ey = eps && eps.v > 0 ? eps.v / price : null;
     const tsyRate = isNum(tsy?.rate) ? tsy.rate / 100 : null;
@@ -786,7 +789,7 @@ function fundCard(data, { onWatch, onLoadTicker }) {
     el('div', { class: 'source-banner', text: note }),
     el('div', { class: 'meta-row fund-meta' }, [
       meta('Last', money(q?.last)),
-      meta('Today', chg, chgCls),
+      meta(isNum(q?.change) && oldDay(q.day) ? `Change (${oldDay(q.day)})` : 'Today', chg, chgCls),
       meta('52-week range', range),
       ...(isFund ? [meta('Dividend yield', isNum(q?.divYield) ? `${q.divYield.toFixed(2)}%` : NA)] : []),
       ...(isFund && data.fund?.seriesId ? [meta('SEC series', data.fund.seriesId)] : []),

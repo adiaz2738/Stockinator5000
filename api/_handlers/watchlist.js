@@ -1,6 +1,6 @@
 import sql from '../_db.js';
 import { requireAuth } from '../_auth.js';
-import { MARKET_BASE, SchwabNotConnected, schwabGet, toSchwabSymbol } from '../_schwab.js';
+import { MARKET_BASE, SchwabNotConnected, schwabGet, slimQuote, toSchwabSymbol } from '../_schwab.js';
 
 // Watchlist (Schwab's API has no watchlists, so the list lives here).
 //   GET    /api/watchlist            rows with the latest saved valuation per ticker and current Schwab quotes
@@ -51,9 +51,7 @@ export async function fetchQuotes(tickers) {
       for (const [sym, item] of Object.entries(data || {})) {
         const q = item?.quote || {};
         quotes[back.get(sym.toUpperCase()) || sym.toUpperCase()] = {
-          last: num(q.lastPrice) ?? num(q.mark),
-          prevClose: num(q.closePrice),
-          changePct: num(q.netPercentChange),
+          ...slimQuote(item),
           high52: num(q['52WeekHigh']),
           low52: num(q['52WeekLow']),
           divYield: num(item?.fundamental?.divYield), // percent, as Schwab reports it

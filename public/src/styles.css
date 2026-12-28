@@ -1042,6 +1042,10 @@ table.growth-table tr.rore-row td { border-top: 1px solid var(--border-hi); }
 .scr-range-dot { position: absolute; top: -2px; width: 7px; height: 7px; margin-left: -3px; border-radius: 50%; background: var(--blue); }
 .scr-export { margin-left: auto; }
 
+/* A change that isn't from today: grey, with its date under it */
+.q-old { color: var(--text-2); }
+.q-day { font-size: 11px; color: var(--text-2); margin-top: 2px; white-space: nowrap; }
+
 /* ---------- Portfolio ---------- */
 .pf-page { display: flex; flex-direction: column; gap: 16px; }
 .pf-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
@@ -1053,6 +1057,7 @@ table.growth-table tr.rore-row td { border-top: 1px solid var(--border-hi); }
 .pf-metric-value.up, .pf-table td.up { color: var(--green); }
 .pf-metric-value.down, .pf-table td.down { color: var(--red); }
 .pf-table td.na, .pf-table td.stale { color: var(--text-3); }
+.pf-notcounted { margin: -4px 0 14px; }
 .pf-chips { display: flex; gap: 8px; flex-wrap: wrap; }
 .pf-chip { background: transparent; border: 1px solid var(--border-hi); color: var(--text-2); border-radius: 999px; padding: 5px 12px; font-size: 12px; cursor: pointer; }
 .pf-chip:hover { color: var(--text); }

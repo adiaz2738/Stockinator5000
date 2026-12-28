@@ -30,7 +30,10 @@ Why things are the way they are, and the traps already found. Newest topics are 
 - `averagePrice` of 0 means Schwab has no cost basis (e.g. shares transferred in). Treat it as missing, never as $0.
 - Account `type` is only CASH or MARGIN — an IRA shows as "Cash" or "Margin". Users name accounts via `label_map`.
 - The refresh token expires after 7 days; the only fix is logging in again. Connect on the live site (Schwab needs the https callback); localhost shares the same tokens through Neon.
-- Mutual-fund "previous close" on weekends can span two days, so "Today" can look large on Saturdays.
+- **"Today" only means today (Dec 2026):** Schwab's change fields describe the last priced session, not today. Mutual funds (VTSAX) get one price a day in the evening, thin stocks can skip a day, and before the open everything is from the prior session. Every quote goes through `slimQuote` (`api/_schwab.js`), which adds `day`, the New York date of the price; pages use `public/src/quote-day.js` to show an older change in grey with its date, and the portfolio's day total only counts holdings priced in the current session (`buildModel` → `sessionDay`). New code that shows a quote must use both.
+- A mutual fund quote has `nAV` and `netChange`, no `lastPrice`. Schwab's own sample shows `nAV` and `tradeTime` as 0; 0 means "none", so the price is then undated and never counted as today's.
+- Home, Portfolio and Watchlist refresh every minute in market hours, every 5 minutes otherwise, and when a hidden tab is shown again (`autoRefresh`).
+- Daily chart bars saved during market hours aren't reused after the close (`schwabCacheFresh`), because their last bar is half finished.
 
 ## Portfolio imports
 

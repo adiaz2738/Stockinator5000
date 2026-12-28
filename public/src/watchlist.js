@@ -3,6 +3,7 @@
 
 import { subscribeQuotes, onStreamStatus, streamStatus } from './schwab-stream.js';
 import { renderAlertsCard } from './alerts.js';
+import { nyDay, oldDay, autoRefresh } from './quote-day.js';
 
 const NEAR_PCT = 10; // "near" = within 10% above the buy-below price
 let cleanup = null;
@@ -41,7 +42,7 @@ export function renderWatchlist(container, { onOpenFilings, onValue, onOpenChart
   disposeWatchlist();
   let items = [];
   let schwabState = 'ok';
-  const live = new Map(); // ticker -> { last, prevClose }
+  const live = new Map(); // ticker -> { last, prevClose, tradeTime }
   const unsubs = new Map(); // ticker -> off()
   // One scroll area for the life of the page: live ticks redraw the table inside it, so a sideways scroll (phones) stays put.
   // Redraws also wait while a finger is on the table or it is still gliding.
@@ -93,14 +94,16 @@ export function renderWatchlist(container, { onOpenFilings, onValue, onOpenChart
   // ----- data -----
   const priceOf = (it) => live.get(it.ticker)?.last ?? it.quote?.last ?? null;
   const prevCloseOf = (it) => live.get(it.ticker)?.prevClose ?? it.quote?.prevClose ?? null;
+  const dayOf = (it) => nyDay(live.get(it.ticker)?.tradeTime) ?? it.quote?.day ?? null; // the day the price is from
   function changePct(it) {
+    if (!Number.isFinite(live.get(it.ticker)?.last) && Number.isFinite(it.quote?.changePct)) return it.quote.changePct;
     const p = priceOf(it);
     const pc = prevCloseOf(it);
     if (Number.isFinite(p) && Number.isFinite(pc) && pc > 0) return ((p - pc) / pc) * 100;
     return it.quote?.changePct ?? null;
   }
 
-  async function load() {
+  async function load(auto = false) {
     let data;
     try {
       const res = await fetch('/api/watchlist');
@@ -108,14 +111,14 @@ export function renderWatchlist(container, { onOpenFilings, onValue, onOpenChart
       data = await res.json();
     } catch (err) {
       console.error(err);
-      if (!destroyed) tableCard.replaceChildren(el('div', { cls: 'empty-state error-state', text: 'Could not load the watchlist.' }));
+      if (!destroyed && !auto) tableCard.replaceChildren(el('div', { cls: 'empty-state error-state', text: 'Could not load the watchlist.' }));
       return;
     }
     if (destroyed) return;
     items = data.items || [];
     schwabState = data.schwab;
     syncSubscriptions();
-    render();
+    if (auto) scheduleRender(); else render();
   }
 
   function syncSubscriptions() {
@@ -124,7 +127,7 @@ export function renderWatchlist(container, { onOpenFilings, onValue, onOpenChart
     for (const t of want) {
       if (unsubs.has(t)) continue;
       unsubs.set(t, subscribeQuotes(t, (q) => {
-        live.set(t, { last: q.last, prevClose: q.prevClose });
+        live.set(t, { last: q.last, prevClose: q.prevClose, tradeTime: q.tradeTime });
         scheduleRender();
       }));
     }
@@ -171,6 +174,7 @@ export function renderWatchlist(container, { onOpenFilings, onValue, onOpenChart
     const body = el('tbody');
     for (const { it, price, d, z } of rows) {
       const chg = changePct(it);
+      const oldText = oldDay(dayOf(it));
       const v = it.valuation;
       const tr = el('tr', { cls: z ? `wl-${z}` : '', attrs: { title: `Open ${it.ticker} in Filings` } });
       tr.addEventListener('click', () => onOpenFilings(it.ticker));
@@ -197,7 +201,9 @@ export function renderWatchlist(container, { onOpenFilings, onValue, onOpenChart
       tr.append(
         tickerCell,
         el('td', { cls: 'num', text: money(price) }),
-        el('td', { cls: `num ${chg > 0 ? 'up' : chg < 0 ? 'down' : ''}`, text: pct(chg) }),
+        oldText && Number.isFinite(chg)
+          ? el('td', { cls: 'num q-old', attrs: { title: 'Not from today: the change on the last day this traded' } }, [el('div', { text: pct(chg) }), el('div', { cls: 'q-day', text: oldText })])
+          : el('td', { cls: `num ${chg > 0 ? 'up' : chg < 0 ? 'down' : ''}`, text: pct(chg) }),
         el('td', { cls: 'num', text: v ? money(v.intrinsicValue) : '—' }),
         el('td', { cls: 'num', text: v ? money(v.buyBelow) : '—' }),
         distCell,
@@ -221,8 +227,12 @@ export function renderWatchlist(container, { onOpenFilings, onValue, onOpenChart
   }
   const offStatus = onStreamStatus(() => paintFoot());
 
+  // Live prices cover most tickers; this keeps the rest (and the prior closes) current
+  const stopRefresh = autoRefresh(() => load(true));
+
   cleanup = () => {
     destroyed = true;
+    stopRefresh();
     alertsCard.dispose();
     clearTimeout(waitTimer);
     cancelAnimationFrame(raf);

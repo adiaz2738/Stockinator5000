@@ -1,9 +1,9 @@
 import { requireAuth } from '../_auth.js';
-import { MARKET_BASE, SchwabNotConnected, schwabGet } from '../_schwab.js';
+import { MARKET_BASE, SchwabNotConnected, schwabGet, slimQuote, nyDay } from '../_schwab.js';
 import { schwabHistory, normaliseSchwab } from './prices.js';
 
 // Home page market snapshot (Schwab only; real data or null, never estimated).
-//   GET /api/home               { schwab, indexes: [{ sym, name, last, prevClose, open, high, low, change, changePct }], market }
+//   GET /api/home               { schwab, indexes: [{ sym, name, last, prevClose, change, changePct, day, open, high, low }], market }
 //   GET /api/home?chart=$SPX    { sym, bars: 5-minute bars of the latest regular session, sessionDate }
 // market is { isOpen, start, end } from Schwab's equity market hours for today, or null when Schwab doesn't say.
 // Portfolio, buy zone and alerts on the Home page come from /api/portfolio, /api/watchlist and /api/alerts.
@@ -12,18 +12,13 @@ const INDEXES = [['$DJI', 'Dow Jones'], ['$SPX', 'S&P 500'], ['$NDX', 'Nasdaq 10
 const SYMS = new Set(INDEXES.map(([s]) => s));
 const DAY = 86400000;
 const num = (v) => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
-const nyDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
 
 async function indexQuotes() {
   const qs = new URLSearchParams({ symbols: INDEXES.map(([s]) => s).join(','), fields: 'quote' });
   const data = await schwabGet(`${MARKET_BASE}/quotes?${qs}`);
   return INDEXES.map(([sym, name]) => {
     const q = data?.[sym]?.quote || {};
-    const last = num(q.lastPrice) ?? num(q.mark);
-    const prevClose = num(q.closePrice);
-    const change = Number.isFinite(last) && Number.isFinite(prevClose) ? last - prevClose : num(q.netChange);
-    const changePct = Number.isFinite(change) && prevClose > 0 ? (change / prevClose) * 100 : num(q.netPercentChange);
-    return { sym, name, last, prevClose, open: num(q.openPrice), high: num(q.highPrice), low: num(q.lowPrice), change, changePct };
+    return { sym, name, ...slimQuote(data?.[sym]), open: num(q.openPrice), high: num(q.highPrice), low: num(q.lowPrice) };
   });
 }
 
@@ -53,8 +48,8 @@ async function sessionBars(sym) {
   });
   const bars = normaliseSchwab(json?.candles, false);
   if (!bars.length) return null;
-  const sessionDate = nyDay.format(new Date(bars[bars.length - 1].t));
-  return { sessionDate, bars: bars.filter((b) => nyDay.format(new Date(b.t)) === sessionDate) };
+  const sessionDate = nyDay(bars[bars.length - 1].t);
+  return { sessionDate, bars: bars.filter((b) => nyDay(b.t) === sessionDate) };
 }
 
 export default async function handler(req, res) {

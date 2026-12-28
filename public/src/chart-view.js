@@ -1156,7 +1156,7 @@ function createView(kc, c, host, opts) {
           const bars = await Promise.race([loadBars(symbol.ticker, tf, { ext: G.ext }), timeout]).finally(() => clearTimeout(timer));
           if (destroyed) return;
           dataSource = bars.source || null;
-          lg.src.textContent = SOURCE_LABEL[dataSource] || '';
+          lg.src.textContent = `${SOURCE_LABEL[dataSource] || ''}${bars.stale ? ' (saved copy, not up to date)' : ''}`;
           callback(bars.map((b) => ({ ...b })), false);
           setMsg('');
           requestAnimationFrame(() => { fitAll(); updateLegend(); });
@@ -1180,8 +1180,9 @@ function createView(kc, c, host, opts) {
         const tf = tfOfPeriod(period);
         let prevTotal = null;
         liveOff = subscribeQuotes(symbol.ticker, (q) => {
-          if (!chart || destroyed || !Number.isFinite(q.last)) return;
-          const now = Number.isFinite(q.tradeTime) ? q.tradeTime : Date.now();
+          // No trade time = no way to tell which day the price is from, so it never moves a candle
+          if (!chart || destroyed || !Number.isFinite(q.last) || !Number.isFinite(q.tradeTime)) return;
+          const now = q.tradeTime;
           const delta = Number.isFinite(q.totalVolume) && prevTotal !== null ? Math.max(0, q.totalVolume - prevTotal) : 0;
           if (Number.isFinite(q.totalVolume)) prevTotal = q.totalVolume;
           const regular = inRegularSession(now);

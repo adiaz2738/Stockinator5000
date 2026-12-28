@@ -1,7 +1,7 @@
 import { requireAuth } from './_auth.js';
 import {
   AUTHORIZE_URL, TRADER_BASE, MARKET_BASE, SchwabNotConnected, schwabConfig, createOAuthState, consumeOAuthState,
-  exchangeCodeForTokens, connectionStatus, disconnect, schwabGet, streamerCredentials, slimAccount, toSchwabSymbol
+  exchangeCodeForTokens, connectionStatus, disconnect, schwabGet, streamerCredentials, slimAccount, slimQuote, toSchwabSymbol
 } from './_schwab.js';
 
 // One function for every Schwab action (keeps the Vercel function count low). vercel.json rewrites
@@ -73,8 +73,7 @@ export default async function handler(req, res) {
       for (const [sym, item] of Object.entries(data || {})) {
         const q = item?.quote || {};
         out[back.get(sym.toUpperCase()) || sym.toUpperCase()] = {
-          last: num(q.lastPrice), totalVolume: num(q.totalVolume), dayHigh: num(q.highPrice), dayLow: num(q.lowPrice),
-          prevClose: num(q.closePrice), tradeTime: num(q.tradeTime),
+          ...slimQuote(item), totalVolume: num(q.totalVolume), dayHigh: num(q.highPrice), dayLow: num(q.lowPrice),
         };
       }
       return res.status(200).json({ quotes: out, at: Date.now() });

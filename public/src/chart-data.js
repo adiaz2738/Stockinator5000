@@ -50,12 +50,14 @@ export const TF_ENABLED = new Set(Object.keys(PERIODS));
 
 // ---------- Sample data and aggregation ----------
 
-const dailyCache = new Map();
+const dailyCache = new Map(); // ticker -> { at, promise }
+const DAILY_TTL = 5 * 60000; // the app can stay open for days, so bars are asked for again (the server caches them too)
 const failure = (kind) => Object.assign(new Error(kind), { kind });
 const mapBars = (j, source) => {
   if (!Array.isArray(j?.bars) || !j.bars.length) throw failure('unavailable');
   const bars = j.bars.map((b) => ({ timestamp: b.t, open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v }));
   bars.source = source || j.source || null; // 'schwab' | 'fmp' | 'sample'
+  bars.stale = j.stale === true; // an old saved copy, because no source answered
   return bars;
 };
 
@@ -83,13 +85,15 @@ async function fetchSample(ticker) {
 }
 
 export function loadDaily(ticker) {
-  if (!dailyCache.has(ticker)) {
-    dailyCache.set(ticker, fetchFromApi(ticker).catch(async (apiErr) => {
+  const hit = dailyCache.get(ticker);
+  if (!hit || Date.now() - hit.at > DAILY_TTL) {
+    const promise = fetchFromApi(ticker).catch(async (apiErr) => {
       // Fallback: the committed sample file, when this ticker has one
       try { return await fetchSample(ticker); } catch (sampleErr) { throw apiErr; }
-    }).catch((err) => { dailyCache.delete(ticker); throw err; }));
+    }).catch((err) => { dailyCache.delete(ticker); throw err; });
+    dailyCache.set(ticker, { at: Date.now(), promise });
   }
-  return dailyCache.get(ticker);
+  return dailyCache.get(ticker).promise;
 }
 
 // ---------- Intraday (Schwab) ----------
@@ -172,6 +176,7 @@ export async function loadBars(ticker, tf, { ext = false } = {}) {
   const daily = await loadDaily(ticker);
   const bars = aggregate(daily, tf);
   bars.source = daily.source;
+  bars.stale = daily.stale;
   return bars;
 }
 

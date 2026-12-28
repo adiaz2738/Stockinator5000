@@ -4,7 +4,7 @@ import { MARKET_BASE, SchwabNotConnected, schwabGet, toSchwabSymbol } from '../_
 
 // GET /api/prices?ticker=AAPL                 daily OHLCV (Schwab when connected, otherwise FMP's free tier)
 // GET /api/prices?ticker=AAPL&freq=5&ext=1    intraday minute bars from Schwab (freq 1, 5, 15 or 30; ext=1 adds pre/after-hours)
-// Daily bars are cached per ticker in Neon (`price_history`): Schwab data for 1 hour, FMP data for 24 hours, and an FMP
+// Daily bars are cached per ticker in Neon (`price_history`): Schwab data for 1 hour (15 minutes in market hours), FMP data for 24 hours, and an FMP
 // cache is replaced by Schwab data as soon as Schwab is connected. Intraday bars aren't stored (the browser keeps them
 // briefly). Real data only: nothing is generated or filled in.
 // Responses: 200 { ticker, source: 'schwab' | 'fmp', bars: [{ t, o, h, l, c, v }] }, 404 { error: 'unavailable' },
@@ -15,6 +15,7 @@ const FMP_BASE_URL = 'https://financialmodelingprep.com/stable';
 const TICKER_RE = /^[A-Z][A-Z0-9.\-\/]{0,9}$/;
 const MINUTE_FREQS = new Set([1, 5, 15, 30]);
 const TTL_MS = { schwab: 3600 * 1000, fmp: 24 * 3600 * 1000 };
+const SESSION_TTL_MS = 15 * 60 * 1000;
 const HISTORY_YEARS = 30; // FMP's free tier caps a response at 5,000 rows (about 20 years), newest kept
 const DAY = 86400000;
 
@@ -97,6 +98,20 @@ export async function schwabHistory(ticker, params) {
   }
 }
 
+// Daily bars saved during market hours hold a half-finished last bar, so they don't outlive the session: in market hours
+// they last 15 minutes (live prices move the last candle meanwhile), and after the close they're fetched again.
+const nyTime = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+function inSession(ms) {
+  const p = Object.fromEntries(nyTime.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  const mins = Number(p.hour) * 60 + Number(p.minute);
+  return p.weekday !== 'Sat' && p.weekday !== 'Sun' && mins >= 570 && mins < 975; // 9:30 to 16:15
+}
+export function schwabCacheFresh(fetchedAt, now = Date.now()) {
+  const age = now - fetchedAt;
+  if (inSession(now)) return age < SESSION_TTL_MS;
+  return !inSession(fetchedAt) && age < TTL_MS.schwab;
+}
+
 async function schwabDaily(ticker) {
   const now = Date.now();
   // Full history; if Schwab rejects the long range, ask for its 20-year period instead
@@ -159,7 +174,7 @@ export default async function handler(req, res) {
     let source = null;
 
     // A fresh Schwab cache is used as-is. A fresh FMP cache is used only if Schwab can't give us anything better.
-    if (cached && cachedSource === 'schwab' && age < TTL_MS.schwab) {
+    if (cached && cachedSource === 'schwab' && schwabCacheFresh(new Date(cached.fetched_at).getTime())) {
       return res.status(200).json({ ticker, source: 'schwab', cached: true, fetchedAt: new Date(cached.fetched_at).toISOString(), bars: cached.bars });
     }
     try {

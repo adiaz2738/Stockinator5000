@@ -264,3 +264,31 @@ export function slimAccount(entry) {
 
 // Share classes: the app (and SEC) write BRK.B; Schwab writes BRK/B. Convert on the way in, map back on the way out.
 export const toSchwabSymbol = (t) => String(t || '').toUpperCase().replace(/^([A-Z]+)[.\-]([A-Z])$/, '$1/$2');
+
+// ---------- Quotes ----------
+
+const nyDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
+const nyHour = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', hourCycle: 'h23' });
+export const nyDay = (ms) => nyDate.format(new Date(ms));
+const quoteNum = (v) => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
+const positive = (v) => { const n = quoteNum(v); return n !== null && n > 0 ? n : null; }; // Schwab sends 0 for "none"
+
+// One Schwab quote item, read the same way everywhere: { last, prevClose, change, changePct (percent), tradeTime, day, isFund }.
+// `day` is the New York date the price is from, so the pages never call an older move "today". null = Schwab gave no date.
+// Mutual funds have one price a day (NAV, posted in the evening) and no lastPrice, so their change is Schwab's own.
+export function slimQuote(item, now = Date.now()) {
+  const q = item?.quote || {};
+  const isFund = item?.assetMainType === 'MUTUAL_FUND';
+  const last = positive(q.lastPrice) ?? (isFund ? positive(q.nAV) : null) ?? positive(q.mark);
+  const prevClose = positive(q.closePrice);
+  const diff = last !== null && prevClose !== null ? last - prevClose : null;
+  const change = isFund ? quoteNum(q.netChange) ?? diff : diff ?? quoteNum(q.netChange);
+  const changePct = isFund
+    ? quoteNum(q.netPercentChange) ?? (diff !== null ? (diff / prevClose) * 100 : null)
+    : diff !== null ? (diff / prevClose) * 100 : quoteNum(q.netPercentChange);
+  const tradeTime = positive(q.tradeTime);
+  let day = tradeTime !== null ? nyDay(tradeTime) : null;
+  // A fund can't have today's price before the 4pm close, whatever the timestamp says
+  if (isFund && day === nyDay(now) && Number(nyHour.format(new Date(now))) < 16) day = null;
+  return { last, prevClose, change, changePct, tradeTime, day, isFund };
+}

@@ -1,5 +1,5 @@
 import sql from './_db.js';
-import { TRADER_BASE, SchwabNotConnected, schwabGet, slimAccount, connectionStatus } from './_schwab.js';
+import { TRADER_BASE, SchwabNotConnected, schwabGet, slimAccount, connectionStatus, nyDay } from './_schwab.js';
 import { fetchQuotes } from './_handlers/watchlist.js';
 import { schwabHistory, normaliseSchwab } from './_handlers/prices.js';
 
@@ -147,6 +147,10 @@ async function loadWatchlist() {
   });
 }
 
+// ' (Dec 24 price)' when a quote isn't from today (holiday, before the open, no trades yet), else ''
+const dayLabel = (day) => new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
+const oldNote = (q, now) => (q?.day && q.day !== nyDay(now) ? ` (${dayLabel(q.day)} price)` : '');
+
 // Did price trade through the line after it was set? 5-minute bars (regular hours) since max(setAt, lookback).
 async function lineCrossed(line, now) {
   const start = Math.max(line.setAt, now - LINE_LOOKBACK_DAYS * DAY);
@@ -253,7 +257,7 @@ export async function runMorning({ send = true, now = Date.now(), force = false 
   const market = schwab.connected ? INDEXES.map(([sym, name]) => {
     const q = quotes[sym] || {};
     const change = Number.isFinite(q.last) && Number.isFinite(q.prevClose) && q.prevClose > 0 ? ((q.last - q.prevClose) / q.prevClose) * 100 : q.changePct ?? null;
-    return { name, last: q.last ?? null, change };
+    return { name, last: q.last ?? null, change, day: q.day ?? null };
   }) : null;
   if (schwab.connected && quoteState !== 'ok' && tickers.length) problems.push('Schwab quotes could not be loaded.');
 
@@ -266,10 +270,10 @@ export async function runMorning({ send = true, now = Date.now(), force = false 
     const key = `buy:${w.ticker}:${w.valuation_id}`;
     const d = ((price - buyBelow) / buyBelow) * 100;
     if (price <= buyBelow) {
-      if (!active.has(key)) fired.push({ kind: 'buy_below', key, ticker: w.ticker, level: buyBelow, price, message: `${w.ticker} is at ${money(price)}, at or below its buy-below price of ${money(buyBelow)} (${Math.abs(d).toFixed(1)}% under).` });
+      if (!active.has(key)) fired.push({ kind: 'buy_below', key, ticker: w.ticker, level: buyBelow, price, message: `${w.ticker} is at ${money(price)}${oldNote(quotes[w.ticker], now)}, at or below its buy-below price of ${money(buyBelow)} (${Math.abs(d).toFixed(1)}% under).` });
     } else {
       if (active.has(key) && send) await setActive(key, false); // back above: re-arm
-      if (d <= NEAR_PCT) near.push({ ticker: w.ticker, text: `${money(price)}, ${d.toFixed(1)}% above buy-below ${money(buyBelow)}` });
+      if (d <= NEAR_PCT) near.push({ ticker: w.ticker, text: `${money(price)}${oldNote(quotes[w.ticker], now)}, ${d.toFixed(1)}% above buy-below ${money(buyBelow)}` });
     }
   }
 
@@ -284,10 +288,10 @@ export async function runMorning({ send = true, now = Date.now(), force = false 
           const when = new Date(hit.at).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
           fired.push({
             kind: 'line', key: l.key, ticker: l.ticker, level: l.level, price: hit.price, dir: l.dir,
-            message: `${l.ticker} ${l.dir === 'above' ? 'rose to' : 'fell to'} your alert line at ${money(l.level)}${l.label ? ` (${l.label})` : ''}: traded at ${money(hit.price)} on ${when} ET.${Number.isFinite(price) ? ` Last ${money(price)}.` : ''}`,
+            message: `${l.ticker} ${l.dir === 'above' ? 'rose to' : 'fell to'} your alert line at ${money(l.level)}${l.label ? ` (${l.label})` : ''}: traded at ${money(hit.price)} on ${when} ET.${Number.isFinite(price) ? ` Last ${money(price)}${oldNote(quotes[l.ticker], now)}.` : ''}`,
           });
         } else if (Number.isFinite(price) && Math.abs(price - l.level) / l.level * 100 <= LINE_NEAR_PCT) {
-          near.push({ ticker: l.ticker, text: `${money(price)}, alert line ${l.dir === 'above' ? '▲' : '▼'} ${money(l.level)}${l.label ? ` (${l.label})` : ''}` });
+          near.push({ ticker: l.ticker, text: `${money(price)}${oldNote(quotes[l.ticker], now)}, alert line ${l.dir === 'above' ? '▲' : '▼'} ${money(l.level)}${l.label ? ` (${l.label})` : ''}` });
         }
       } catch (err) {
         if (err instanceof SchwabNotConnected) break;
@@ -365,10 +369,13 @@ export function renderEmail({ market, fired, near, accounts, fills, news, schwab
 
   if (market) {
     const asOf = new Date(now).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' });
+    // On a holiday (or before the first trade) the numbers are the last session's: say which day
+    const days = [...new Set(market.map((m) => m.day).filter((d) => d && d !== nyDay(now)))];
+    const basis = days.length ? `prices and changes from ${days.map(dayLabel).join(' and ')}, not today` : 'change vs. the prior close';
     const level = (n) => (Number.isFinite(n) ? n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : 'N/A');
     const color = (c) => (!Number.isFinite(c) ? '#667085' : c > 0 ? '#12b76a' : c < 0 ? '#f04438' : '#667085');
-    html.push(`<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;margin:16px 0 4px;border-collapse:separate;border-spacing:6px 0"><tr>${market.map((m) => `<td style="width:33%;padding:10px 12px;border:1px solid #e4e7ec;border-radius:8px;vertical-align:top"><div style="font-size:12px;color:#667085">${esc(m.name)}</div><div style="font-size:16px;font-weight:600;color:#0b1b33">${esc(level(m.last))}</div><div style="font-size:13px;font-weight:600;color:${color(m.change)}">${esc(pct2(m.change))}</div></td>`).join('')}</tr></table><div style="font-size:11px;color:#98a2b3;margin-left:6px">Schwab, ${esc(asOf)} Pacific; change vs. the prior close</div>`);
-    text.push(`\nMarket (${asOf} Pacific)\n${market.map((m) => `- ${m.name}: ${level(m.last)} (${pct2(m.change)})`).join('\n')}`);
+    html.push(`<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;margin:16px 0 4px;border-collapse:separate;border-spacing:6px 0"><tr>${market.map((m) => `<td style="width:33%;padding:10px 12px;border:1px solid #e4e7ec;border-radius:8px;vertical-align:top"><div style="font-size:12px;color:#667085">${esc(m.name)}</div><div style="font-size:16px;font-weight:600;color:#0b1b33">${esc(level(m.last))}</div><div style="font-size:13px;font-weight:600;color:${color(m.change)}">${esc(pct2(m.change))}</div></td>`).join('')}</tr></table><div style="font-size:11px;color:#98a2b3;margin-left:6px">Schwab, ${esc(asOf)} Pacific; ${esc(basis)}</div>`);
+    text.push(`\nMarket (${asOf} Pacific${days.length ? `; ${basis}` : ''})\n${market.map((m) => `- ${m.name}: ${level(m.last)} (${pct2(m.change)})`).join('\n')}`);
   }
 
   if (schwabNote) section('Schwab', [schwabNote]);
