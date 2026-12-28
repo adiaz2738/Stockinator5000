@@ -16,6 +16,8 @@ const TICKER_RE = /^[A-Z][A-Z0-9.\-\/]{0,9}$/;
 const MINUTE_FREQS = new Set([1, 5, 15, 30]);
 const TTL_MS = { schwab: 3600 * 1000, fmp: 24 * 3600 * 1000 };
 const SESSION_TTL_MS = 15 * 60 * 1000;
+const SHORT_BARS = 30; // fewer daily bars than this is a new listing or a cut-off answer from Schwab, so it's double-checked
+const SHORT_TTL_MS = 60 * 1000;
 const HISTORY_YEARS = 30; // FMP's free tier caps a response at 5,000 rows (about 20 years), newest kept
 const DAY = 86400000;
 
@@ -116,8 +118,12 @@ async function schwabDaily(ticker) {
   const now = Date.now();
   // Full history; if Schwab rejects the long range, ask for its 20-year period instead
   let json = await schwabHistory(ticker, { periodType: 'year', frequencyType: 'daily', frequency: '1', startDate: String(Date.UTC(1980, 0, 1)), endDate: String(now), needExtendedHoursData: 'false' });
-  if (!json?.candles?.length) json = await schwabHistory(ticker, { periodType: 'year', period: '20', frequencyType: 'daily', frequency: '1', needExtendedHoursData: 'false' });
-  const bars = normaliseSchwab(json?.candles, true);
+  let bars = normaliseSchwab(json?.candles, true);
+  if (bars.length < SHORT_BARS) {
+    json = await schwabHistory(ticker, { periodType: 'year', period: '20', frequencyType: 'daily', frequency: '1', needExtendedHoursData: 'false' });
+    const again = normaliseSchwab(json?.candles, true);
+    if (again.length > bars.length) bars = again;
+  }
   return bars.length ? bars : null;
 }
 
@@ -174,7 +180,7 @@ export default async function handler(req, res) {
     let source = null;
 
     // A fresh Schwab cache is used as-is. A fresh FMP cache is used only if Schwab can't give us anything better.
-    if (cached && cachedSource === 'schwab' && schwabCacheFresh(new Date(cached.fetched_at).getTime())) {
+    if (cached && cachedSource === 'schwab' && (cached.bars.length >= SHORT_BARS ? schwabCacheFresh(new Date(cached.fetched_at).getTime()) : age < SHORT_TTL_MS)) {
       return res.status(200).json({ ticker, source: 'schwab', cached: true, fetchedAt: new Date(cached.fetched_at).toISOString(), bars: cached.bars });
     }
     try {
@@ -184,6 +190,16 @@ export default async function handler(req, res) {
     } catch (err) {
       schwabState = err instanceof SchwabNotConnected ? 'not_connected' : 'error';
       if (schwabState === 'error') console.error('Schwab daily failed:', err.message);
+    }
+
+    // Schwab sometimes answers with only the newest bar for a long-listed stock (APO, Dec 2026). Never let that replace a
+    // full history: use the saved copy or FMP when either has more; a real new listing has nothing longer anywhere.
+    if (bars && bars.length < SHORT_BARS) {
+      if (cached && cached.bars.length >= SHORT_BARS) {
+        return res.status(200).json({ ticker, source: cachedSource, cached: true, stale: true, fetchedAt: new Date(cached.fetched_at).toISOString(), bars: cached.bars });
+      }
+      const other = await fetchFromFmp(ticker).catch((err) => { console.error('FMP price fetch failed:', err.message); return null; });
+      if (other && other.length > bars.length) { bars = other; source = 'fmp'; }
     }
 
     if (!bars) {

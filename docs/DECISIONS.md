@@ -33,6 +33,8 @@ Why things are the way they are, and the traps already found. Newest topics are 
 - **"Today" only means today (Dec 2026):** Schwab's change fields describe the last priced session, not today. Mutual funds (VTSAX) get one price a day in the evening, thin stocks can skip a day, and before the open everything is from the prior session. Every quote goes through `slimQuote` (`api/_schwab.js`), which adds `day`, the New York date of the price; pages use `public/src/quote-day.js` to show an older change in grey with its date, and the portfolio's day total only counts holdings priced in the current session (`buildModel` → `sessionDay`). New code that shows a quote must use both.
 - A mutual fund quote has `nAV` and `netChange`, no `lastPrice`. Schwab's own sample shows `nAV` and `tradeTime` as 0; 0 means "none", so the price is then undated and never counted as today's.
 - Home, Portfolio and Watchlist refresh every minute in market hours, every 5 minutes otherwise, and when a hidden tab is shown again (`autoRefresh`).
+- Schwab's price history can come back with only the newest bar for a long-listed stock (APO, Dec 28, 2026). `api/_handlers/prices.js` asks again with `period=20` and never replaces a full saved history with a short one.
+- Checked against live data (Dec 28, 2026): a fund's `tradeTime` is when its price was posted (VTSAX: 6:45pm ET on the price's own date), and `closePrice` equals the prior daily close. On an ex-dividend day Schwab appears to lower `closePrice` by the dividend (USFR), so the day change leaves the dividend out.
 - Daily chart bars saved during market hours aren't reused after the close (`schwabCacheFresh`), because their last bar is half finished.
 
 ## Portfolio imports
