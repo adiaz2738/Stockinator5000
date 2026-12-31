@@ -6,7 +6,7 @@
 import sql from './_db.js';
 import { secFetch, listFilingDocuments, fiscalYearOf, DOC_NAME_RE } from './_sec.js';
 
-export const PARSER_VERSION = 6; // 6: group headers ("Year Ended" / "Six Months Ended" / "As of") above the year row; interim columns // 5: join pages that repeat the statement heading, skip parent-company-only schedules, keep unlabeled subtotals
+export const PARSER_VERSION = 7; // 7: bank income statements (interest income, no revenue line); half a cash flow page is never an income statement // 6: group headers ("Year Ended" / "Six Months Ended" / "As of") above the year row; interim columns // 5: join pages that repeat the statement heading, skip parent-company-only schedules, keep unlabeled subtotals
 
 const R_PAGE_RE = /^R\d{1,4}\.htm$/;
 const MAX_ROWS = 400;
@@ -245,15 +245,20 @@ function labelPeriods(groups, periods) {
   const gs = groups.map((g) => g.replace(/[\s,:]+$/, '')).filter((g) => !/^\(?unaudited\)?$/i.test(g));
   if (!gs.length || !periods.length) return periods;
   const yearOf = (p) => Number(/\b((?:19|20)\d\d)\b/.exec(p)?.[1] || 0);
+  // Years run oldest-first or newest-first (2026 2025 | 2026 2025); a group ends where the direction breaks
+  const newestFirst = periods.length > 1 && yearOf(periods[1]) < yearOf(periods[0]);
   const runs = [[0]];
   for (let i = 1; i < periods.length; i++) {
-    if (yearOf(periods[i]) <= yearOf(periods[i - 1])) runs.push([i]);
+    const step = yearOf(periods[i]) - yearOf(periods[i - 1]);
+    if (newestFirst ? step >= 0 : step <= 0) runs.push([i]);
     else runs[runs.length - 1].push(i);
   }
   const owner = new Array(periods.length);
   if (runs.length === gs.length) runs.forEach((run, g) => run.forEach((i) => { owner[i] = gs[g]; }));
-  else if (runs.length === 1 && gs.length === 2 && periods.length >= 2) periods.forEach((_, i) => { owner[i] = i === periods.length - 1 ? gs[1] : gs[0]; });
+  else if (runs.length === 1 && gs.length === 2 && periods.length >= 2) periods.forEach((_, i) => { owner[i] = (newestFirst ? i > 0 : i === periods.length - 1) ? gs[1] : gs[0]; });
   else if (gs.length === 1) periods.forEach((_, i) => { owner[i] = gs[0]; });
+  // Can't tell which columns are partial years: carry every header, so none is ever read as a full year
+  else if (gs.some((g) => /\b(?:three|six|nine|\d+)[- ]months?\b/i.test(g))) periods.forEach((_, i) => { owner[i] = gs.join(' / '); });
   else return periods;
   // a year-only cell takes the group's date; a full date keeps its own
   return periods.map((p, i) => (/[a-z]/i.test(p) && !/^\s*\d{4}\s*$/.test(p) ? `${owner[i]} | ${p}` : `${owner[i]} ${p.trim()}`));
@@ -356,7 +361,9 @@ function signature(rows) {
   if (has(/^total assets\b/) && has(/^total liabilities\b|^total liabilities and/)) out.push('balance');
   if (has(/operating activities/) && has(/investing activities/) && has(/financing activities/)) out.push('cashflow');
   // A cash flow statement also mentions net income and income taxes, so it can never double as an income statement
-  if (!out.includes('cashflow') && has(/\b(?:revenues?|sales)\b/) && has(/\bnet (?:income|earnings|loss)\b|\bprofit for the (?:year|period)\b/) && has(/per (?:common )?share|operating (?:income|profit)|income tax/)) out.push('income');
+  // (also not when the page break cut it before the financing section). A bank has interest income instead of revenue.
+  const cashflowPart = has(/^(?:cash flows? (?:from|used in|provided by) |net cash .*)(?:operating|investing|financing) activities/);
+  if (!out.includes('cashflow') && !cashflowPart && has(/\b(?:revenues?|sales)\b|^total interest (?:and dividend )?income\b/) && has(/\bnet (?:income|earnings|loss)\b|\bprofit for the (?:year|period)\b/) && has(/per (?:common )?share|operating (?:income|profit)|income tax/)) out.push('income');
   return out;
 }
 
@@ -441,7 +448,9 @@ function findTablesInDocument(html, wanted) {
       // (MD&A holds condensed copies; notes hold fair-value tables with "Total assets" rows)
       // The statements themselves end with "The accompanying notes are an integral part..."; MD&A copies don't
       const footer = /accompanying notes/i.test(cellText(html.slice(m.index + raw.length, m.index + raw.length + 6000)).slice(0, 400));
-      const rank = (headingMatched ? 4 : 0) + (/consolidated/i.test(heading) ? 2 : 0) + (periodsOk ? 1 : 0) + (footer ? 3 : 0);
+      // An interim-only copy (every column "Three/Six Months Ended") loses a tie against the annual statement
+      const interimOnly = parsed.periods.length > 0 && parsed.periods.every((p) => /\b(?:three|six|nine) months\b/i.test(p));
+      const rank = (interimOnly ? -0.5 : 0) + (headingMatched ? 4 : 0) + (/consolidated/i.test(heading) ? 2 : 0) + (periodsOk ? 1 : 0) + (footer ? 3 : 0);
       const cur = found[key];
       if (cur && (cur.rank > rank || (cur.rank === rank && cur.rowCount >= dataRows))) continue;
       const units = UNITS_RE.exec(parsed.lead.join('  '))?.[0] || UNITS_RE.exec(before.slice(-700))?.[0] || UNITS_RE.exec(cellText(raw.slice(0, 2500)))?.[0] || null;
@@ -893,7 +902,7 @@ const PROSPECTUS_LINES = {
     ['ResearchAndDevelopmentExpense', /^research and development(?: expenses?)?$/i],
     ['CostsAndExpenses', /^total (?:operating )?(?:costs and )?expenses$/i],
     ['OperatingIncomeLoss', /^(?:total )?(?:operating (?:income|loss|profit)(?: \((?:loss|income)\))?|(?:income|loss)(?: \((?:loss|income)\))? from operations)$/i],
-    ['InterestExpense', /^interest expense(?:, net)?$/i],
+    ['InterestExpense', /^(?:total )?interest expense(?:, net)?$/i],
     ['NetIncomeLoss', /^net (?:income|loss|earnings)(?: \((?:loss|income)\))?$/i],
     ['EarningsPerShareDiluted', /per share.*diluted|diluted.*per share/i, 'perShare'],
     ['WeightedAverageNumberOfDilutedSharesOutstanding', /^weighted[- ]average.*diluted/i, 'shares'],
@@ -914,11 +923,31 @@ const PROSPECTUS_LINES = {
     ['ConvertibleNotesPayable', /convertible (?:promissory )?notes? payable|^convertible debt/i],
   ],
   cashflow: [
-    ['NetCashProvidedByUsedInOperatingActivities', /^net cash (?:provided by|used in|provided by \(used in\)|\(used in\) provided by|used in \(provided by\)) operating activities$/i],
+    ['NetCashProvidedByUsedInOperatingActivities', /^net cash (?:from|provided by|used in|from \(used in\)|\(used in\) from|provided by \(used in\)|\(used in\) provided by|used in \(provided by\)) operating activities$/i],
     ['PaymentsToAcquirePropertyPlantAndEquipment', /^(?:purchases? of|payments for|capital expenditures for) property(?:,| and) (?:plant,? and )?equipment$|^capital expenditures$/i, 'abs'],
-    ['DepreciationDepletionAndAmortization', /^depreciation(?: and amortization)?$/i, 'abs'],
+    ['DepreciationDepletionAndAmortization', /^depreciation(?: and amortization)?(?: of premises and equipment)?$/i, 'abs'],
   ],
 };
+
+// The statement row a label rule names. A bare "Basic" / "Diluted" row takes its meaning from the header above it
+// ("Earnings per share", "Weighted average shares").
+function findLine(st, re) {
+  let header = '';
+  return st?.rows.find((r) => {
+    if (r.header) { header = clean(r.label); return false; }
+    const label = clean(r.label);
+    return r.values?.length && re.test(/^(?:basic|diluted)$/i.test(label) ? `${header} ${label}` : label);
+  });
+}
+
+// Banks report no revenue line. Revenue is then net interest income (before the provision for credit losses) plus
+// noninterest income, the usual definition for a bank and the one behind the RevenuesNetOfInterestExpense tag.
+const BANK_REVENUE_LINES = [/^net interest income(?: before (?:the )?provision.*)?$/i, /^total non-?interest income$/i];
+export function bankRevenueRows(income) {
+  if (!income || findLine(income, PROSPECTUS_LINES.income[0][1])) return null;
+  const rows = BANK_REVENUE_LINES.map((re) => findLine(income, re));
+  return rows.every(Boolean) ? rows : null;
+}
 
 // Share counts are often stated in thousands while dollars are in millions ("except share amounts which are in thousands")
 function shareScaleOf(units) {
@@ -934,7 +963,7 @@ function columnEnd(period, fy) {
 }
 
 // companyfacts-shaped object from the prospectus statements (fiscal-year columns only)
-export function factsFromStatements(statements, { filed, entityName } = {}) {
+export function factsFromStatements(statements, { filed, entityName, dei } = {}) {
   const facts = {};
   const add = (tag, unit, fact) => {
     facts[tag] = facts[tag] || { label: tag, units: {} };
@@ -947,7 +976,7 @@ export function factsFromStatements(statements, { filed, entityName } = {}) {
     const years = columnYears(st);
     const shareScale = shareScaleOf(st.units);
     for (const [tag, re, kind] of PROSPECTUS_LINES[key]) {
-      const row = st.rows.find((r) => !r.header && r.values?.length && re.test(clean(r.label)));
+      const row = findLine(st, re);
       if (!row) continue;
       years.forEach((fy, col) => {
         if (fy === null) return;
@@ -962,14 +991,22 @@ export function factsFromStatements(statements, { filed, entityName } = {}) {
         add(tag, kind === 'perShare' ? 'USD/shares' : kind === 'shares' ? 'shares' : 'USD', fact);
       });
     }
+    const bankRows = key === 'income' ? bankRevenueRows(st) : null;
+    if (bankRows) years.forEach((fy, col) => {
+      const parts = bankRows.map((r) => parseAmount(r.values[col]));
+      if (fy === null || parts.some((v) => v === null)) return;
+      const end = columnEnd(st.periods[col], fy);
+      const start = new Date(Date.parse(`${end}T00:00:00Z`) - 364 * 86400000).toISOString().slice(0, 10);
+      add('RevenuesNetOfInterestExpense', 'USD', { val: (parts[0] + parts[1]) * scale, start, end, fy, fp: 'FY', form: '10-K', filed: filed || end });
+    });
   }
-  return { entityName, facts: { 'us-gaap': facts }, synthetic: true };
+  return { entityName, facts: { 'us-gaap': facts, ...(dei ? { dei } : {}) }, synthetic: true };
 }
 
 // Columns that are not fiscal years (six months ended June 30, a June 30 balance): the latest interim picture
 export function interimFromStatements(statements) {
   const pick = (st, re, col, kind) => {
-    const row = st?.rows.find((r) => !r.header && r.values?.length && re.test(clean(r.label)));
+    const row = findLine(st, re);
     const v = row ? parseAmount(row.values[col]) : null;
     if (v === null) return null;
     const scale = kind === 'perShare' ? 1 : kind === 'shares' ? shareScaleOf(st.units) : unitScale(st.units);

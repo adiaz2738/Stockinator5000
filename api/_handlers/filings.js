@@ -1,7 +1,7 @@
 import sql from '../_db.js';
 import { requireAuth } from '../_auth.js';
-import { loadStatements, capexFromStatement, workingCapitalFromStatement, incomeFromStatement, gainEvidenceFromStatements, factsFromStatements, interimFromStatements, expenseLinesFromStatement } from '../_statements.js';
-import { resolveInput, fetchCompanyFacts, buildMetrics, findLatestAnnualFiling, findLatestProspectus, DATA_VERSION } from '../_sec.js';
+import { loadStatements, capexFromStatement, workingCapitalFromStatement, incomeFromStatement, gainEvidenceFromStatements, factsFromStatements, interimFromStatements, expenseLinesFromStatement, bankRevenueRows } from '../_statements.js';
+import { resolveInput, fetchCompanyFacts, buildMetrics, findLatestAnnualFiling, findLatestProspectus, isForm10, DATA_VERSION } from '../_sec.js';
 import { findFund, findIndex, liveQuote, registrantName, fundLinks } from '../_fund.js';
 
 const USER_ID = 'local';
@@ -150,10 +150,12 @@ export default async function handler(req, res) {
         if (pf) {
           const { statements } = await loadStatements(target.cik, pf);
           if (statements.income || statements.balance || statements.cashflow) {
-            facts = factsFromStatements(statements, { filed: pf.filingDate, entityName: facts?.entityName || target.title });
+            // Form 10 companies already trade, so the share count on a 10-Q cover is the real one (an IPO's changes at listing)
+            facts = factsFromStatements(statements, { filed: pf.filingDate, entityName: facts?.entityName || target.title, dei: isForm10(pf.form) ? facts?.facts?.dei : undefined });
             metrics = buildMetrics(facts, {
               statementCapex: statements.cashflow ? capexFromStatement(statements.cashflow) : undefined,
-              statementIncome: statements.income ? incomeFromStatement(statements.income) : undefined,
+              // A bank's gains and losses on securities are ordinary business, not one-off asset sales
+              statementIncome: statements.income && !bankRevenueRows(statements.income) ? incomeFromStatement(statements.income) : undefined,
             });
             if (metrics) {
               filing = pf;
@@ -169,20 +171,24 @@ export default async function handler(req, res) {
       // Some funds (SPY and other trusts) are also on SEC's company list but file no 10-K data
       const fund = target.ticker ? await findFund(target.ticker).catch(() => null) : null;
       if (fund) return res.status(200).json(await fundResponse(target.ticker.toUpperCase(), fund, target.title));
-      return res.status(404).json({ error: 'No financial data found for this company: no annual XBRL data and no readable IPO prospectus' });
+      return res.status(404).json({ error: 'No financial data found for this company: no annual report yet, and no readable IPO prospectus or Form 10' });
     }
 
     if (prospectus) {
       const { statements } = prospectus;
       metrics.source = {
         kind: 'prospectus', form: filing.form, filingDate: filing.filingDate,
-        note: `Numbers read from the ${filing.form} filed ${filing.filingDate} (IPO prospectus). There is no 10-K yet, so SEC has no structured data for this company; the first 10-K takes over automatically.`,
+        note: `Numbers read from the ${filing.form} filed ${filing.filingDate} (${isForm10(filing.form) ? 'Form 10 registration' : 'IPO prospectus'}). There is no 10-K yet, so SEC has no structured data for this company; the first 10-K takes over automatically.`,
       };
       metrics.interim = interimFromStatements(statements);
       metrics.expenseLines = expenseLinesFromStatement(statements.income);
       const q = metrics.quality;
       q.cellNotes = q.cellNotes || {};
       const noteAll = (metric, text) => { q.cellNotes[metric] = q.cellNotes[metric] || {}; for (const y of metrics.years) if (!q.cellNotes[metric][y]) q.cellNotes[metric][y] = text; };
+      if (bankRevenueRows(statements.income)) {
+        noteAll('revenue', 'Bank: net interest income (before the provision for credit losses) plus noninterest income, both as filed. Banks report no revenue line.');
+        q.summary = [...(q.summary || []), 'bank revenue is net interest income plus noninterest income'];
+      }
       if (metrics.expenseLines) {
         const t = 'No cost of revenue line: this company reports expenses by type (see Operating expenses as filed), so gross margin and the SG&A rule cannot be computed.';
         for (const k of ['costOfRevenue', 'grossProfit', 'grossMargin', 'sga', 'sgaPctGrossProfit']) noteAll(k, t);

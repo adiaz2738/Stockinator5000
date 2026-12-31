@@ -347,6 +347,9 @@ function treasuryRate() {
 }
 
 // Today's price (Schwab) against the latest fiscal year's figures. Same definitions as the Screener.
+// A company that listed without an IPO (Form 10): already trading, so its share count isn't a pre-IPO one
+const isForm10 = (m) => /^10-12[BG]/.test(m.source?.form || '');
+
 function valuationCard(data) {
   const m = data.metrics;
   const ticker = String(data.ticker || '').toUpperCase();
@@ -356,7 +359,7 @@ function valuationCard(data) {
   const grid = el('div', { class: 'val-tiles' });
   card.append(head, grid);
   if (!ticker) return card;
-  const preIpo = m.source?.kind === 'prospectus';
+  const preIpo = m.source?.kind === 'prospectus' && !isForm10(m);
   const tile = (label, value, tip, { warn = false, sub = null, bad = false } = {}) => el('div', { class: `val-tile${warn ? ' warn' : ''}`, attrs: { title: tip } }, [
     el('div', { class: 'val-tile-label', text: label }),
     el('div', { class: `val-tile-value mono${value === NA ? ' na' : ''}`, text: value }),
@@ -678,7 +681,7 @@ function headerCard(data, { onRefresh, onSend, onSendReverse, onWatch, onOpenVal
   // Built from values SEC returned (CIK, accession, document name), validated on the server
   const lf = m.latestFiling;
   const fromProspectus = m.source?.kind === 'prospectus';
-  const annualLink = lf?.viewerUrl?.startsWith('https://www.sec.gov/') ? secLink(lf.viewerUrl, `${fromProspectus ? 'IPO prospectus' : 'Latest annual report'} ↗ (${lf.form}, ${fmtFilingDate(lf.filingDate)})`, 'btn btn-ghost btn-inline link-btn') : null;
+  const annualLink = lf?.viewerUrl?.startsWith('https://www.sec.gov/') ? secLink(lf.viewerUrl, `${isForm10(m) ? 'Form 10 registration' : fromProspectus ? 'IPO prospectus' : 'Latest annual report'} ↗ (${lf.form}, ${fmtFilingDate(lf.filingDate)})`, 'btn btn-ghost btn-inline link-btn') : null;
   const allFilingsLink = lf && /^[0-9A-Za-z-]{1,10}$/.test(lf.form)
     ? secLink(`https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${encodeURIComponent(data.cik)}&type=${encodeURIComponent(lf.form)}&dateb=&owner=include&count=40`, 'All filings ↗', 'btn btn-ghost btn-inline link-btn')
     : null;
@@ -707,7 +710,7 @@ function headerCard(data, { onRefresh, onSend, onSendReverse, onWatch, onOpenVal
   if (!data.ticker) watchBtn.hidden = true;
 
   const notes = [];
-  if (fromProspectus) notes.push(`${m.coverage.found}/${m.coverage.total} metrics found in the prospectus statements.`);
+  if (fromProspectus) notes.push(`${m.coverage.found}/${m.coverage.total} metrics found in the ${isForm10(m) ? 'Form 10' : 'prospectus'} statements.`);
   else if (m.coverage.missing.length) notes.push(`${m.coverage.found}/${m.coverage.total} metrics found. Not reported in XBRL: ${m.coverage.missing.join(', ')}.`);
   if (m.grossProfitDerived) notes.push('Gross profit computed as revenue minus cost of revenue (not separately reported).');
   if (m.quality?.summary?.length) notes.push(`Data quality: ${m.quality.summary.join('; ')}.`);

@@ -513,7 +513,7 @@ function fillLatestSharesFromCoverPage(facts, res, raw, years, quality) {
   }
   if (!fyEnd) return;
   const cover = entries
-    .filter((f) => ANNUAL_FORMS.has(f.form) && isNum(f.val) && f.val > 0 && f.end >= fyEnd
+    .filter((f) => (facts.synthetic || ANNUAL_FORMS.has(f.form)) && isNum(f.val) && f.val > 0 && f.end >= fyEnd
       && (Date.parse(f.filed) - Date.parse(fyEnd)) / DAY < 400)
     .sort((a, b) => (a.filed < b.filed ? 1 : a.filed > b.filed ? -1 : a.end < b.end ? 1 : -1))[0];
   if (!cover) return;
@@ -930,8 +930,12 @@ export async function findLatestAnnualFiling(cik) {
   return findLatestFiling(cik, ANNUAL_FORMS);
 }
 
-// IPO prospectus forms, newest first in SEC's list: the final prospectus (424B4) or the registration statement
-const PROSPECTUS_FORMS = new Set(['424B4', '424B1', 'S-1/A', 'S-1', 'F-1/A', 'F-1']);
+// Registration documents of a company with no 10-K yet, newest first in SEC's list: the final IPO prospectus (424B4),
+// the IPO registration statement, or a Form 10 (10-12B / 10-12G), which a company files instead when it lists without
+// selling new shares (an OTC stock moving to Nasdaq, a spin-off)
+const FORM_10 = ['10-12B/A', '10-12B', '10-12G/A', '10-12G'];
+export const isForm10 = (form) => FORM_10.includes(form);
+const PROSPECTUS_FORMS = new Set(['424B4', '424B1', 'S-1/A', 'S-1', 'F-1/A', 'F-1', ...FORM_10]);
 export async function findLatestProspectus(cik) {
   return findLatestFiling(cik, PROSPECTUS_FORMS);
 }
