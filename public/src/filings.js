@@ -62,6 +62,7 @@ function fmtShares(n) {
 }
 
 const fmtPct = (v) => (isNum(v) ? `${(v * 100).toFixed(1)}%` : NA);
+const fmtPct2 = (v) => (isNum(v) ? `${(v * 100).toFixed(2)}%` : NA);
 const fmtRatio = (v) => (isNum(v) ? v.toFixed(2) : NA);
 const fmtYears = (v) => (isNum(v) ? `${v.toFixed(1)} yrs` : NA);
 const fmtPerShare = (currency) => (v) => {
@@ -125,6 +126,27 @@ function buildRules(m) {
     if (!isNum(re) || !isNum(prev)) return { value: null, pass: null };
     return { value: re, pass: re > prev };
   });
+
+  if (m.bank) {
+    // Banks: gross margin, SG&A, current ratio and debt-to-equity don't apply (deposits are how a bank is funded)
+    const b = m.bank;
+    return {
+      core: [
+        { label: 'Return on assets ≥ 1%', fmt: fmtPct2, tip: 'Net income ÷ year-end total assets. 1% is the usual mark of a well-run bank. Far above 2% can mean risky lending.', series: yearly(b.roa, (v) => v >= 0.01) },
+        { label: 'ROE ≥ 10%', fmt: fmtPct, tip: 'Net income ÷ shareholders’ equity. Banks rarely reach the 25% used for other companies without heavy leverage.', series: yearly(d.roe, (v) => v >= 0.1) },
+        { label: 'Overhead ≤ 60% of revenue', fmt: fmtPct, tip: 'The efficiency ratio: noninterest expense ÷ (net interest income + noninterest income). Lower is better.', series: yearly(b.efficiency, (v) => v <= 0.6) },
+        { label: 'Equity ≥ 8% of assets', fmt: fmtPct, tip: 'Shareholders’ equity ÷ total assets: the cushion against loan losses. This takes the place of debt-to-equity.', series: yearly(b.equityToAssets, (v) => v >= 0.08) },
+        { label: 'Loans ≤ 100% of deposits', fmt: fmtPct, tip: 'Above 100% the bank lends out more than its customers deposit and has to borrow the rest.', series: yearly(b.loansToDeposits, (v) => v <= 1) },
+        { label: 'Net margin ≥ 20%', fmt: fmtPct, tip: 'Net income ÷ (net interest income + noninterest income)', series: yearly(d.netMargin, (v) => v >= 0.2) },
+        { label: 'Consistent EPS growth', fmt: fmtPct, series: epsGrowth, consistency: true, override: epsOverride, tip: epsOverride?.tip },
+      ],
+      buffett: [
+        { label: 'Share count not rising', fmt: fmtPct, consistency: true, tip: 'Diluted shares flat or falling year over year in at least 75% of years. Buybacks shrink the count; buying other banks with stock grows it.', series: yearly(d.sharesChange || [], (v) => v <= 0.005) },
+        { label: 'Retained earnings rising', fmt: (v) => fmtCompact(v, m.currency), series: reRising, consistency: true },
+      ],
+      optional: [],
+    };
+  }
 
   const core = [
     { label: 'Gross margin ≥ 40%', fmt: fmtPct, series: yearly(d.grossMargin, (v) => v >= 0.4) },
@@ -220,25 +242,69 @@ function scorecardCard(m) {
     el('span', { text: 'Rule' }), el('span', { text: 'Latest' }), el('span', { text: 'Result' }), el('span', { text: 'Last 10 yrs' }),
   ]);
   return el('div', { class: 'card' }, [
-    el('div', { class: 'section-label', text: 'Screener Scorecard' }),
+    el('div', { class: 'section-label', text: m.bank ? 'Bank Scorecard' : 'Screener Scorecard', attrs: m.bank ? { title: 'This company is a bank, so it is scored on bank rules instead of the Screener’s' } : {} }),
     el('div', { class: 'score-summary mono', text: `${passCount} of ${core.length} core rules passed${scoredCount < core.length ? ` (${core.length - scoredCount} not scored: N/A)` : ''}` }),
     head,
     ...core.map(ruleRow),
     el('div', { class: 'section-label sub', text: 'Mary Buffett Checks', attrs: { title: 'From The Interpretation of Financial Statements. Not counted in the core score.' } }),
     ...buffett.map(ruleRow),
-    el('div', { class: 'section-label sub', text: 'Optional Rules' }),
+    optional.length ? el('div', { class: 'section-label sub', text: 'Optional Rules' }) : null,
     ...optional.map(ruleRow),
   ]);
 }
 
 // ---------- 10-year table ----------
 
+// Rows for a bank: what it lends, what it owes depositors, and what it keeps
+function bankGroups(m, money) {
+  const { raw: r, derived: d, bank: b, currency: c } = m;
+  return [
+    ['Income Statement', [
+      ['Interest income', b.interestIncome, money, 'Interest earned on loans and securities'],
+      ['Interest expense', r.interestExpense, money, 'Interest paid on deposits and borrowings'],
+      ['Net interest income', b.netInterestIncome, money, 'Interest income minus interest expense, before the provision for credit losses: a bank’s main line of business'],
+      ['Noninterest income', b.noninterestIncome, money, 'Fees, service charges, gains and other income'],
+      ['Revenue', r.revenue, money, 'Net interest income plus noninterest income. Banks report no revenue line.'],
+      ['Provision for credit losses', b.provision, money, 'Set aside for loans expected to go bad. Negative means earlier reserves were released.'],
+      ['Noninterest expense (overhead)', b.noninterestExpense, money, 'Salaries, branches, technology and other running costs'],
+      ['Net income', r.netIncome, money],
+      ['EPS (diluted)', r.epsDiluted, fmtPerShare(c)],
+      ['Dividends / share', r.dividendsPerShare || [], fmtPerShare(c), 'Common dividends declared (or paid) per share'],
+      ['Diluted shares', r.dilutedShares, fmtShares],
+    ]],
+    ['Balance Sheet', [
+      ['Loans', b.loans, money, 'Loans before the allowance for credit losses, or after it where only that is reported (the cell says so)'],
+      ['Cash and cash equivalents', r.cash, money],
+      ['Total assets', r.totalAssets, money],
+      ['Customer deposits', b.deposits, money, 'What the bank owes its customers: its main source of funding, and most of its liabilities'],
+      ['Long-term debt', r.longTermDebt, money, 'Long-term or subordinated debt. Customer deposits are not included.'],
+      ['Total liabilities', r.totalLiabilities, money],
+      ["Shareholders' equity", r.equity, money],
+      ['Retained earnings', r.retainedEarnings, money],
+      ['Book value / share', d.bookValuePerShare || [], fmtPerShare(c), "Shareholders' equity ÷ year-end shares outstanding (weighted diluted shares when the year-end count isn't reported)"],
+    ]],
+    ['Bank Ratios', [
+      ['Return on assets', b.roa, fmtPct2, 'Net income ÷ year-end total assets. Banks often quote it on average assets, so theirs can differ slightly.'],
+      ['ROE', d.roe, fmtPct, 'Net income ÷ year-end shareholders’ equity'],
+      ['Overhead % of revenue', b.efficiency, fmtPct, 'The efficiency ratio: noninterest expense ÷ revenue. Lower is better; under 60% is good.'],
+      ['Equity % of assets', b.equityToAssets, fmtPct, 'The cushion against loan losses'],
+      ['Loans % of deposits', b.loansToDeposits, fmtPct],
+      ['Net margin', d.netMargin, fmtPct], ['EPS growth', d.epsGrowth, fmtPct, 'n/m means growth from a zero or negative EPS, which is not meaningful'],
+      ['Diluted shares, change', d.sharesChange || [], fmtPct, 'Year-over-year change in weighted diluted shares'],
+    ]],
+    ['Cash Flow', [
+      ['Operating cash flow', r.operatingCashFlow, money], ['Capex', r.capex, money],
+      ['Free cash flow', d.fcf, money, 'Less useful for a bank: loan and deposit flows sit outside it. Earnings and book value say more.'], ['FCF / share', d.fcfPerShare, fmtPerShare(c)],
+    ]],
+  ];
+}
+
 function tableCard(m) {
   const c = m.currency;
   const r = m.raw;
   const d = m.derived;
   const money = (v) => fmtCompact(v, c);
-  const groups = [
+  const groups = m.bank ? bankGroups(m, money) : [
     ['Income Statement', [
       ['Revenue', r.revenue, money], ['Cost of revenue', r.costOfRevenue, money],
       [m.grossProfitDerived ? 'Gross profit (revenue − cost)' : 'Gross profit', r.grossProfit, money],
@@ -293,6 +359,7 @@ function tableCard(m) {
   const keyOfSeries = new Map();
   for (const [k, series] of Object.entries(r)) keyOfSeries.set(series, k);
   for (const [k, series] of Object.entries(d)) keyOfSeries.set(series, k);
+  for (const [k, series] of Object.entries(m.bank || {})) keyOfSeries.set(series, k);
 
   // Display order only: newest fiscal year first. The stored series stay oldest to newest.
   const newestFirst = m.years.map((_, i) => i).reverse();
@@ -395,14 +462,16 @@ function valuationCard(data) {
     const ipoTip = preIpo ? ' Pre-IPO share count: preferred stock and convertible notes convert at the IPO, so this is not reliable until the first 10-Q.' : '';
     const ey = eps && eps.v > 0 ? eps.v / price : null;
     const tsyRate = isNum(tsy?.rate) ? tsy.rate / 100 : null;
-    grid.replaceChildren(
+    const roeV = lastOf(m, m.derived.roe);
+    const roaV = lastOf(m, m.bank?.roa);
+    grid.replaceChildren(...[
       tile('Market cap', isNum(mcap) ? fmtCompact(mcap, c) : NA, `Price × ${m.raw.sharesOutstanding && lastOf(m, m.raw.sharesOutstanding) ? 'year-end shares outstanding' : 'weighted diluted shares'} (FY${sharesOut?.year ?? '?'}).${ipoTip}`, { warn: preIpo }),
-      tile('Enterprise value', isNum(ev) ? fmtCompact(ev, c) : NA, `Market cap + total debt − cash and cash equivalents (FY${fy}). N/A when debt or cash isn't reported.${ipoTip}`, { warn: preIpo }),
+      m.bank ? null : tile('Enterprise value', isNum(ev) ? fmtCompact(ev, c) : NA, `Market cap + total debt − cash and cash equivalents (FY${fy}). N/A when debt or cash isn't reported.${ipoTip}`, { warn: preIpo }),
       tile('P/E', eps ? (eps.v > 0 ? ratio(price / eps.v) : 'loss') : NA, `Price ÷ diluted EPS (FY${eps?.year ?? '?'}).${ipoTip}`, { warn: preIpo }),
       tile('P/B', eq && isNum(mcap) ? (eq.v > 0 ? ratio(mcap / eq.v) : 'neg. equity') : NA, `Market cap ÷ shareholders' equity (FY${eq?.year ?? '?'}).${ipoTip}`, { warn: preIpo }),
       tile('P/S', rev && isNum(mcap) && rev.v > 0 ? ratio(mcap / rev.v) : NA, `Market cap ÷ revenue (FY${rev?.year ?? '?'}).${ipoTip}`, { warn: preIpo }),
       tile('Price / FCF', fcf && isNum(mcap) ? (fcf.v > 0 ? ratio(mcap / fcf.v) : 'neg. FCF') : NA, `Market cap ÷ free cash flow (FY${fcf?.year ?? '?'}).${ipoTip}`, { warn: preIpo }),
-      tile('EV / EBIT', ebit && isNum(ev) ? (ebit.v > 0 ? ratio(ev / ebit.v) : 'neg. EBIT') : NA, `Enterprise value ÷ operating income (FY${ebit?.year ?? '?'}).${ipoTip}`, { warn: preIpo }),
+      m.bank ? null : tile('EV / EBIT', ebit && isNum(ev) ? (ebit.v > 0 ? ratio(ev / ebit.v) : 'neg. EBIT') : NA, `Enterprise value ÷ operating income (FY${ebit?.year ?? '?'}).${ipoTip}`, { warn: preIpo }),
       tile('FCF yield', fcf && isNum(mcap) && mcap > 0 ? pct(fcf.v / mcap) : NA, `Free cash flow ÷ market cap (FY${fcf?.year ?? '?'}). Compare with a bond yield.${ipoTip}`, { warn: preIpo }),
       tile('Dividend yield', dps ? pct(dps.v / price) : NA, dps ? `Dividends per share (FY${dps.year}) ÷ price` : 'No dividends per share reported in the filings (the company may pay none)', {}),
       tile('Earnings yield', isNum(ey) ? pct(ey) : eps ? 'loss' : NA, `Diluted EPS ÷ price: what the business earns per dollar of price. Buffett compares it with the 10-year Treasury.${ipoTip}`, {
@@ -410,7 +479,9 @@ function valuationCard(data) {
         sub: tsyRate !== null ? `10-yr Treasury ${(tsyRate * 100).toFixed(2)}%` : '10-yr Treasury unavailable',
         bad: isNum(ey) && tsyRate !== null && ey < tsyRate,
       }),
-    );
+      m.bank ? tile('ROE', roeV ? pct(roeV.v) : NA, `Net income ÷ shareholders' equity (FY${roeV?.year ?? '?'}). Read it next to P/B: a bank that earns more on its equity deserves a higher P/B.`) : null,
+      m.bank ? tile('Return on assets', roaV ? fmtPct2(roaV.v) : NA, `Net income ÷ total assets (FY${roaV?.year ?? '?'}). 1% or more is good for a bank.`) : null,
+    ].filter(Boolean));
   });
   return card;
 }
@@ -627,7 +698,15 @@ function areaChart({ title, years, values, fmt, color }) {
 function chartsGrid(m) {
   const d = m.derived;
   const c = m.currency;
-  const defs = [
+  const b = m.bank;
+  const defs = b ? [
+    { title: 'Net Interest Income', values: b.netInterestIncome, fmt: (v) => fmtCompact(v, c), color: '#3b9eff' },
+    { title: 'Return on Assets', values: b.roa, fmt: fmtPct2, color: '#00e5a0' },
+    { title: 'Overhead % of Revenue', values: b.efficiency, fmt: fmtPct, color: '#ffc940' },
+    { title: 'EPS (Diluted)', values: m.raw.epsDiluted, fmt: fmtPerShare(c), color: '#3b9eff' },
+    { title: 'Customer Deposits', values: b.deposits, fmt: (v) => fmtCompact(v, c), color: '#00e5a0' },
+    { title: 'Equity % of Assets', values: b.equityToAssets, fmt: fmtPct, color: '#ffc940' },
+  ] : [
     { title: 'Gross Margin', values: d.grossMargin, fmt: fmtPct, color: '#3b9eff' },
     { title: 'Net Margin', values: d.netMargin, fmt: fmtPct, color: '#00e5a0' },
     { title: 'Operating Margin', values: d.operatingMargin, fmt: fmtPct, color: '#ffc940' },
@@ -710,7 +789,8 @@ function headerCard(data, { onRefresh, onSend, onSendReverse, onWatch, onOpenVal
   if (!data.ticker) watchBtn.hidden = true;
 
   const notes = [];
-  if (fromProspectus) notes.push(`${m.coverage.found}/${m.coverage.total} metrics found in the ${isForm10(m) ? 'Form 10' : 'prospectus'} statements.`);
+  if (m.bank) notes.push('Bank view: rows and scorecard for a bank, since gross margin, SG&A and debt-to-equity don’t apply.');
+  else if (fromProspectus) notes.push(`${m.coverage.found}/${m.coverage.total} metrics found in the ${isForm10(m) ? 'Form 10' : 'prospectus'} statements.`);
   else if (m.coverage.missing.length) notes.push(`${m.coverage.found}/${m.coverage.total} metrics found. Not reported in XBRL: ${m.coverage.missing.join(', ')}.`);
   if (m.grossProfitDerived) notes.push('Gross profit computed as revenue minus cost of revenue (not separately reported).');
   if (m.quality?.summary?.length) notes.push(`Data quality: ${m.quality.summary.join('; ')}.`);

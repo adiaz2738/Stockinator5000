@@ -1,6 +1,6 @@
 import sql from '../_db.js';
 import { requireAuth } from '../_auth.js';
-import { loadStatements, capexFromStatement, workingCapitalFromStatement, incomeFromStatement, gainEvidenceFromStatements, factsFromStatements, interimFromStatements, expenseLinesFromStatement, bankRevenueRows } from '../_statements.js';
+import { loadStatements, capexFromStatement, workingCapitalFromStatement, incomeFromStatement, gainEvidenceFromStatements, factsFromStatements, interimFromStatements, expenseLinesFromStatement, isBankIncome } from '../_statements.js';
 import { resolveInput, fetchCompanyFacts, buildMetrics, findLatestAnnualFiling, findLatestProspectus, isForm10, DATA_VERSION } from '../_sec.js';
 import { findFund, findIndex, liveQuote, registrantName, fundLinks } from '../_fund.js';
 
@@ -155,7 +155,7 @@ export default async function handler(req, res) {
             metrics = buildMetrics(facts, {
               statementCapex: statements.cashflow ? capexFromStatement(statements.cashflow) : undefined,
               // A bank's gains and losses on securities are ordinary business, not one-off asset sales
-              statementIncome: statements.income && !bankRevenueRows(statements.income) ? incomeFromStatement(statements.income) : undefined,
+              statementIncome: statements.income && !isBankIncome(statements.income) ? incomeFromStatement(statements.income) : undefined,
             });
             if (metrics) {
               filing = pf;
@@ -185,10 +185,6 @@ export default async function handler(req, res) {
       const q = metrics.quality;
       q.cellNotes = q.cellNotes || {};
       const noteAll = (metric, text) => { q.cellNotes[metric] = q.cellNotes[metric] || {}; for (const y of metrics.years) if (!q.cellNotes[metric][y]) q.cellNotes[metric][y] = text; };
-      if (bankRevenueRows(statements.income)) {
-        noteAll('revenue', 'Bank: net interest income (before the provision for credit losses) plus noninterest income, both as filed. Banks report no revenue line.');
-        q.summary = [...(q.summary || []), 'bank revenue is net interest income plus noninterest income'];
-      }
       if (metrics.expenseLines) {
         const t = 'No cost of revenue line: this company reports expenses by type (see Operating expenses as filed), so gross margin and the SG&A rule cannot be computed.';
         for (const k of ['costOfRevenue', 'grossProfit', 'grossMargin', 'sga', 'sgaPctGrossProfit']) noteAll(k, t);

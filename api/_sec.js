@@ -402,7 +402,7 @@ const div = (a, b) => (a === null || b === null || b === 0 ? null : a / b);
 // the scale (McDonald's reports diluted shares as 751.8 instead of 751,800,000 from the FY2023 10-K on).
 
 // Bump when extraction logic changes so cached rows in Neon refetch.
-export const DATA_VERSION = 10; // 10: Mary Buffett ratios (depreciation, R&D, capex, share count)
+export const DATA_VERSION = 11; // 11: bank figures (loans, deposits, net interest income, efficiency) // 10: Mary Buffett ratios (depreciation, R&D, capex, share count)
 export const DATA_VERSION_PREV = 8; // 8: capex 0 when none is ever reported; operating income from revenue - total expenses
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -564,6 +564,42 @@ const LTD_TAGS_INCLUDING_CURRENT = new Set(['LongTermDebt']);
 // Extracted only to support another figure, so they don't count toward "metrics found"
 const COVERAGE_EXCLUDE = new Set(['currentDebt', 'gainOnAssetSales', 'sharesOutstanding', 'dividendsPerShare']);
 
+// ---------- Banks ----------
+// Ordered fallback tags; per fiscal year the first tag with a value wins (loans: before the loss allowance, then after it)
+const BANK_TAGS = {
+  loans: ['FinancingReceivableExcludingAccruedInterestBeforeAllowanceForCreditLoss', 'LoansAndLeasesReceivableNetOfDeferredIncome', 'LoansAndLeasesReceivableGrossCarryingAmount', 'NotesReceivableGross', 'FinancingReceivableExcludingAccruedInterestAfterAllowanceForCreditLoss', 'LoansAndLeasesReceivableNetReportedAmount', 'NotesReceivableNet'],
+  deposits: ['Deposits'],
+  interestIncome: ['InterestAndDividendIncomeOperating'],
+  netInterestIncome: ['InterestIncomeExpenseNet'],
+  provision: ['ProvisionForLoanLeaseAndOtherLosses', 'ProvisionForLoanLossesExpensed', 'FinancingReceivableExcludingAccruedInterestCreditLossExpenseReversal', 'ProvisionForLoanAndLeaseLosses'],
+  noninterestIncome: ['NoninterestIncome'],
+  noninterestExpense: ['NoninterestExpense'],
+  interestExpense: ['InterestExpense', 'InterestExpenseOperating'],
+  subordinatedDebt: ['SubordinatedDebt', 'JuniorSubordinatedNotes', 'SubordinatedLongTermDebt'],
+};
+const BANK_INSTANT = new Set(['loans', 'deposits', 'subordinatedDebt']);
+const NET_LOAN_TAGS = new Set(['FinancingReceivableExcludingAccruedInterestAfterAllowanceForCreditLoss', 'LoansAndLeasesReceivableNetReportedAmount', 'NotesReceivableNet']);
+// A bank funds itself mostly with deposits and earns much of its revenue from interest. Both must hold in the latest
+// year, which keeps out investment banks, brokers and card companies that also own a bank (Goldman, Schwab, Amex).
+const BANK_MIN_DEPOSITS_TO_ASSETS = 0.5;
+const BANK_MIN_INTEREST_SHARE = 0.4;
+
+function extractBank(concepts, years, totalAssets) {
+  const out = {};
+  const tags = {};
+  for (const [key, list] of Object.entries(BANK_TAGS)) {
+    const series = list.map((tag) => ({ tag, s: concepts?.[tag]?.units ? annualSeries(concepts[tag], BANK_INSTANT.has(key) ? 'instant' : 'flow') : null })).filter((x) => x.s);
+    const hits = years.map((fy) => series.find((x) => x.s.byYear.has(fy)));
+    out[key] = years.map((fy, i) => hits[i]?.s.byYear.get(fy).value ?? null);
+    tags[key] = hits.map((h) => h?.tag ?? null);
+  }
+  const n = years.length - 1;
+  const [dep, nii, other, assets] = [out.deposits[n], out.netInterestIncome[n], out.noninterestIncome[n], totalAssets[n]];
+  if (![dep, nii, other, assets].every(isNum) || !(assets > 0) || !(nii + other > 0)) return null;
+  if (dep / assets < BANK_MIN_DEPOSITS_TO_ASSETS || nii / (nii + other) < BANK_MIN_INTEREST_SHARE) return null;
+  return { out, tags };
+}
+
 // Builds the metrics document stored in Neon and returned to the client.
 // `extra` carries figures derived from the as-filed statements (see api/_statements.js):
 //   statementCapex: Map(fiscalYear -> { value, lines }), statementWorkingCapital: Map(fiscalYear -> { label, amount })
@@ -586,6 +622,25 @@ export function buildMetrics(facts, extra = {}) {
     raw[key] = years.map((fy) => res.out[key].values.get(fy)?.value ?? null);
   }
 
+  // Banks: revenue is net interest income + noninterest income for every year that reports both, so years compare
+  const bankData = extractBank(facts?.facts?.[taxonomy], years, raw.totalAssets);
+  const bankNotes = [];
+  if (bankData) {
+    const b = bankData.out;
+    years.forEach((fy, i) => {
+      if (isNum(b.netInterestIncome[i]) && isNum(b.noninterestIncome[i])) {
+        raw.revenue[i] = b.netInterestIncome[i] + b.noninterestIncome[i];
+        bankNotes.push(['revenue', fy, 'Bank: net interest income (before the provision for credit losses) plus noninterest income, both as filed.']);
+      }
+      if (raw.interestExpense[i] === null) raw.interestExpense[i] = b.interestExpense[i];
+      if (raw.longTermDebt[i] === null && b.subordinatedDebt[i] !== null) {
+        raw.longTermDebt[i] = b.subordinatedDebt[i];
+        bankNotes.push(['longTermDebt', fy, 'Subordinated debt as filed; no total long-term debt figure is reported. Customer deposits and any other borrowings are not included.']);
+      }
+      if (NET_LOAN_TAGS.has(bankData.tags.loans[i])) bankNotes.push(['loans', fy, 'After the allowance for credit losses; the figure before it is not reported for this year.']);
+    });
+  }
+
   // Scale checks run on the extracted values, before any ratio is computed from them.
   const quality = { rescaled: [], nulled: [], derived: [], cellNotes: {}, summary: [] };
   checkDilutedShares(raw, years, quality);
@@ -595,6 +650,7 @@ export function buildMetrics(facts, extra = {}) {
     quality.cellNotes[metric] = quality.cellNotes[metric] || {};
     if (!quality.cellNotes[metric][year]) quality.cellNotes[metric][year] = text;
   };
+  for (const [k, fy, text] of bankNotes) noteCell(k, fy, text);
   for (const r of quality.rescaled) noteCell(r.metric, r.year, r.reason);
   for (const n of quality.nulled) noteCell(n.metric, n.year, n.reason);
   for (const d of quality.derived) noteCell(d.metric, d.year, d.reason);
@@ -873,6 +929,7 @@ export function buildMetrics(facts, extra = {}) {
   for (const key of METRIC_KEYS) tags[key] = res.out[key].tags;
 
   quality.summary = buildQualitySummary(quality, years);
+  if (bankData) quality.summary.push('bank revenue is net interest income plus noninterest income');
   const byStatement = capexDerivedYears('statement');
   const byComponents = capexDerivedYears('components');
   for (const [key, label] of [['costOfRevenue', 'cost of revenue'], ['sga', 'SG&A'], ['gainOnAssetSales', 'gains on asset sales']]) {
@@ -886,8 +943,24 @@ export function buildMetrics(facts, extra = {}) {
   const opDerived = years.filter((_, i) => incomeMethod.operatingIncome[i]);
   if (opDerived.length) quality.summary.push(`operating income for ${fmtYearRanges(opDerived)} is revenue minus total expenses (no operating income line reported)`);
 
+  // Bank ratios. Year-end balances, not averages, so ROA can differ slightly from the company's own figure.
+  let bank = null;
+  if (bankData) {
+    const b = bankData.out;
+    const over = (a, c) => years.map((_, i) => (isNum(a[i]) && isNum(c[i]) && c[i] > 0 ? round(a[i] / c[i]) : null));
+    bank = {
+      loans: b.loans, deposits: b.deposits, interestIncome: b.interestIncome, netInterestIncome: b.netInterestIncome,
+      provision: b.provision, noninterestIncome: b.noninterestIncome, noninterestExpense: b.noninterestExpense,
+      efficiency: over(b.noninterestExpense, raw.revenue.map((v, i) => (isNum(b.netInterestIncome[i]) && isNum(b.noninterestIncome[i]) ? v : null))),
+      roa: over(raw.netIncome, raw.totalAssets),
+      equityToAssets: over(raw.equity, raw.totalAssets),
+      loansToDeposits: over(b.loans, b.deposits),
+    };
+  }
+
   return {
     dataVersion: DATA_VERSION,
+    bank,
     capexMethod,
     incomeMethod,
     gainStatus,

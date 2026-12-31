@@ -22,7 +22,8 @@ Why things are the way they are, and the traps already found. Newest topics are 
 
 - IPO companies have no XBRL until their first 10-K; Filings reads the prospectus (424B4 / S-1) tables instead and labels it.
 - A company that lists without an IPO (OTC to Nasdaq, spin-off) files a Form 10 (`10-12B` / `10-12G`) and no prospectus. Filings reads it the same way until the first 10-K (WCCB, Dec 2026).
-- Banks have no revenue line. From an as-filed statement, revenue = net interest income (before the provision) + noninterest income, and the cell says so. Gross margin, SG&A and current ratio stay N/A for banks.
+- Banks get their own rows and scorecard in Filings (`metrics.bank`, Dec 2026). A company counts as a bank when deposits are at least 50% of assets and net interest income at least 40% of revenue in the latest year, so Goldman, Schwab and Amex keep the regular view. Revenue = net interest income (before the provision) + noninterest income. Deposits are never counted as debt, and EV is hidden.
+- Year-end shares can sit only in the balance sheet's "Common stock" label; weighted average shares give a wrong book value per share after a big stock issue.
 - Per-share-class companies (Visa, Berkshire) report EPS/shares per class or per Class-A equivalent with custom tags, so share-based metrics are N/A (parked fix: cover-page share counts).
 - Screener sanity checks exist because XBRL frames contain unit mistakes: share count from NI ÷ EPS, gross margin > 100% → N/A, net margin dropped for currency-mismatch filers.
 

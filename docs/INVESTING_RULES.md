@@ -41,3 +41,15 @@ Consistency questions: Are margins stable? Are earnings predictable? Is EPS stea
 ## Valuation
 
 DCF on free cash flow per share with a margin of safety; the "buy-below" price (intrinsic value × (1 − margin of safety)) drives the Watchlist, Portfolio tags and chart lines. The Reverse DCF asks what growth the current price assumes.
+
+## Banks (Filings scorecard)
+
+Gross margin, SG&A, current ratio and debt-to-equity don't apply to a bank, so Filings scores banks on these instead (common industry rules of thumb, chosen Dec 2026; not from Mary Buffett's book). The Screener still uses the regular rules.
+
+- Return on assets ≥ 1%
+- ROE ≥ 10%
+- Overhead (efficiency ratio) ≤ 60% of revenue
+- Equity ≥ 8% of assets
+- Loans ≤ 100% of deposits
+- Net margin ≥ 20%
+- Consistent EPS growth

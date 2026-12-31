@@ -6,7 +6,7 @@
 import sql from './_db.js';
 import { secFetch, listFilingDocuments, fiscalYearOf, DOC_NAME_RE } from './_sec.js';
 
-export const PARSER_VERSION = 7; // 7: bank income statements (interest income, no revenue line); half a cash flow page is never an income statement // 6: group headers ("Year Ended" / "Six Months Ended" / "As of") above the year row; interim columns // 5: join pages that repeat the statement heading, skip parent-company-only schedules, keep unlabeled subtotals
+export const PARSER_VERSION = 8; // 8: per-share rows from other tables // 7: bank income statements (interest income, no revenue line); half a cash flow page is never an income statement // 6: group headers ("Year Ended" / "Six Months Ended" / "As of") above the year row; interim columns // 5: join pages that repeat the statement heading, skip parent-company-only schedules, keep unlabeled subtotals
 
 const R_PAGE_RE = /^R\d{1,4}\.htm$/;
 const MAX_ROWS = 400;
@@ -460,6 +460,31 @@ function findTablesInDocument(html, wanted) {
   return found;
 }
 
+// Rows some filers show only outside the income statement (the EPS note, the selected-data table). Used only from a
+// table whose year columns are exactly the income statement's fiscal years.
+const PER_SHARE_ROWS = {
+  dilutedShares: /^(?:weighted[- ]average diluted (?:common )?shares|diluted weighted[- ]average (?:common )?shares|weighted[- ]average (?:common )?shares(?: outstanding)?,? ?[-\u2013\u2014]? ?diluted)(?: outstanding)?$/i,
+  dividendsPerShare: /^(?:cash )?dividends (?:declared |paid )?per (?:common )?share$/i,
+};
+function perShareRows(html, income) {
+  const years = columnYears(income).join();
+  if (!/\d{4},\d{4}/.test(years)) return null;
+  const out = {};
+  for (const m of html.matchAll(/<table\b[\s\S]*?<\/table>/gi)) {
+    if (!/diluted|dividends/i.test(m[0])) continue;
+    let parsed = null;
+    for (const [name, re] of Object.entries(PER_SHARE_ROWS)) {
+      if (out[name]) continue;
+      parsed ||= parseDocumentTable(m[0]);
+      if (columnYears(parsed).join() !== years) break;
+      const row = parsed.rows.find((r) => !r.header && r.values.length === parsed.periods.length && re.test(clean(r.label)));
+      if (row) out[name] = row.values;
+    }
+    if (Object.keys(out).length === Object.keys(PER_SHARE_ROWS).length) break;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 async function readLimited(url) {
   const res = await secFetch(url, 'text/html');
   if (!res.ok) return null;
@@ -507,6 +532,7 @@ export async function statementsFromDocuments(filing, wanted) {
         rows: t.parsed.rows,
         file: d.name,
       };
+      if (key === 'income') chosen.income.perShare = perShareRows(html, chosen.income);
     }
   }
   return chosen;
@@ -526,6 +552,7 @@ function finish(key, page, method, filing) {
     columns,
     rowCount: page.rows.filter((r) => !r.header).length,
     rows: page.rows,
+    ...(page.perShare ? { perShare: page.perShare } : {}),
     // validated file names only, so every link is built from values SEC returned
     sourceUrl: method === 'r-pages' && R_PAGE_RE.test(page.file) ? `${filing.baseUrl}/${page.file}` : DOC_NAME_RE.test(page.file || '') ? `${filing.baseUrl}/${page.file}` : null,
     sourceFile: page.file,
@@ -906,6 +933,11 @@ const PROSPECTUS_LINES = {
     ['NetIncomeLoss', /^net (?:income|loss|earnings)(?: \((?:loss|income)\))?$/i],
     ['EarningsPerShareDiluted', /per share.*diluted|diluted.*per share/i, 'perShare'],
     ['WeightedAverageNumberOfDilutedSharesOutstanding', /^weighted[- ]average.*diluted/i, 'shares'],
+    // Banks
+    ['InterestAndDividendIncomeOperating', /^total interest (?:and dividend )?income$/i],
+    ['InterestIncomeExpenseNet', /^net interest income(?: before (?:the )?provision.*)?$/i],
+    ['NoninterestIncome', /^total non-?interest income$/i],
+    ['NoninterestExpense', /^total non-?interest expenses?$/i],
   ],
   balance: [
     ['CashAndCashEquivalentsAtCarryingValue', /^cash and cash equivalents$/i],
@@ -920,6 +952,11 @@ const PROSPECTUS_LINES = {
     ['LongTermDebtNoncurrent', /^(?:long-term debt|term loans?|(?:senior )?notes payable)(?:, net)?(?:, (?:noncurrent|non-current|net of current portion|less current portion))?$/i],
     ['LongTermDebtCurrent', /^(?:current portion of long-term debt|short-term (?:debt|borrowings))$/i],
     // Convertible notes: only recorded as "debt exists"; they are not counted as long-term debt (see the note)
+    // Banks
+    ['Deposits', /^total deposits$/i],
+    ['FinancingReceivableExcludingAccruedInterestBeforeAllowanceForCreditLoss', /^(?:total )?loans(?: and leases)?(?: held for investment)?(?:,? (?:gross|net of (?:deferred|unearned) .*))?$/i],
+    ['FinancingReceivableExcludingAccruedInterestAfterAllowanceForCreditLoss', /^(?:net loans|loans(?: and leases)?(?: held for investment)?, net(?: of allowance.*)?)$/i],
+    ['SubordinatedDebt', /^(?:junior )?subordinated (?:debentures?|notes?|debt)(?:, net.*)?$/i],
     ['ConvertibleNotesPayable', /convertible (?:promissory )?notes? payable|^convertible debt/i],
   ],
   cashflow: [
@@ -940,13 +977,20 @@ function findLine(st, re) {
   });
 }
 
-// Banks report no revenue line. Revenue is then net interest income (before the provision for credit losses) plus
-// noninterest income, the usual definition for a bank and the one behind the RevenuesNetOfInterestExpense tag.
-const BANK_REVENUE_LINES = [/^net interest income(?: before (?:the )?provision.*)?$/i, /^total non-?interest income$/i];
-export function bankRevenueRows(income) {
-  if (!income || findLine(income, PROSPECTUS_LINES.income[0][1])) return null;
-  const rows = BANK_REVENUE_LINES.map((re) => findLine(income, re));
-  return rows.every(Boolean) ? rows : null;
+// Banks report no revenue line; buildMetrics (_sec.js) makes one from net interest income and noninterest income
+export function isBankIncome(income) {
+  const line = (tag) => findLine(income, PROSPECTUS_LINES.income.find(([t]) => t === tag)[1]);
+  return !!income && !line('Revenues') && !!line('InterestIncomeExpenseNet') && !!line('NoninterestIncome');
+}
+
+// Year-end common shares, often stated only in the balance sheet's own label: "Common stock ...; 10,482,767 and
+// 10,556,467 shares issued at December 31, 2025 and 2024, respectively". Issued shares count as outstanding only when
+// the balance sheet has no treasury stock.
+function yearEndShares(balance) {
+  const label = balance.rows.map((r) => String(r.label)).find((l) => /^common stock\b/i.test(l)) || '';
+  const m = /([\d,]{7,}) (?:shares )?and ([\d,]{7,}) shares (issued and outstanding|outstanding|issued)\b[^;]*?(?:at|as of) December 31, ((?:19|20)\d\d) and (?:December 31, )?((?:19|20)\d\d)/i.exec(label);
+  if (!m || (/^issued$/i.test(m[3]) && balance.rows.some((r) => /treasury/i.test(r.label)))) return [];
+  return [[m[4], m[1]], [m[5], m[2]]].map(([y, n]) => ({ year: Number(y), shares: Number(n.replace(/,/g, '')) }));
 }
 
 // Share counts are often stated in thousands while dollars are in millions ("except share amounts which are in thousands")
@@ -991,14 +1035,33 @@ export function factsFromStatements(statements, { filed, entityName, dei } = {})
         add(tag, kind === 'perShare' ? 'USD/shares' : kind === 'shares' ? 'shares' : 'USD', fact);
       });
     }
-    const bankRows = key === 'income' ? bankRevenueRows(st) : null;
-    if (bankRows) years.forEach((fy, col) => {
-      const parts = bankRows.map((r) => parseAmount(r.values[col]));
-      if (fy === null || parts.some((v) => v === null)) return;
+    if (key === 'balance' && !facts.CommonStockSharesOutstanding) {
+      for (const { year, shares } of yearEndShares(st)) add('CommonStockSharesOutstanding', 'shares', { val: shares, end: `${year}-12-31`, fy: year, fp: 'FY', form: '10-K', filed: filed || `${year}-12-31` });
+    }
+    if (key !== 'income') continue;
+    const addYear = (tag, unit, fy, col, val) => {
       const end = columnEnd(st.periods[col], fy);
       const start = new Date(Date.parse(`${end}T00:00:00Z`) - 364 * 86400000).toISOString().slice(0, 10);
-      add('RevenuesNetOfInterestExpense', 'USD', { val: (parts[0] + parts[1]) * scale, start, end, fy, fp: 'FY', form: '10-K', filed: filed || end });
-    });
+      add(tag, unit, { val, start, end, fy, fp: 'FY', form: '10-K', filed: filed || end });
+    };
+    // A bank's provision can be split over several lines (loans, unfunded commitments): their sum
+    if (isBankIncome(st)) {
+      const total = st.rows.find((r) => !r.header && /^total provision/i.test(clean(r.label)));
+      const rows = total ? [total] : st.rows.filter((r) => !r.header && r.values?.length && /^\(?(?:provision|reversal)\b.*(?:credit|loan)/i.test(clean(r.label)));
+      years.forEach((fy, col) => {
+        const parts = rows.map((r) => parseAmount(r.values[col]));
+        if (fy !== null && parts.length && parts.every((v) => v !== null)) addYear('ProvisionForLoanLeaseAndOtherLosses', 'USD', fy, col, parts.reduce((s, v) => s + v, 0) * scale);
+      });
+    }
+    // Per-share rows the income statement leaves out, from the filing's other yearly tables. A share count in the
+    // wrong scale is caught by buildMetrics' check against net income / EPS.
+    for (const [name, tag, unit] of [['dilutedShares', 'WeightedAverageNumberOfDilutedSharesOutstanding', 'shares'], ['dividendsPerShare', 'CommonStockDividendsPerShareDeclared', 'USD/shares']]) {
+      if (facts[tag]) continue;
+      years.forEach((fy, col) => {
+        const v = parseAmount(st.perShare?.[name]?.[col]);
+        if (fy !== null && v !== null && v >= 0) addYear(tag, unit, fy, col, v);
+      });
+    }
   }
   return { entityName, facts: { 'us-gaap': facts, ...(dei ? { dei } : {}) }, synthetic: true };
 }
