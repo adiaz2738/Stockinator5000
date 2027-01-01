@@ -482,7 +482,7 @@ table.val-table .num {
 
 .score-summary { font-size: 13px; color: var(--blue); margin-bottom: 14px; }
 .section-label.sub { margin-top: 24px; }
-.rule-head, .rule-row { display: grid; grid-template-columns: minmax(0, 1fr) 110px 70px 90px; gap: 12px; align-items: center; }
+.rule-head, .rule-row { display: grid; grid-template-columns: minmax(0, 1fr) 124px 70px 90px; gap: 12px; align-items: center; }
 .rule-head { font-size: 11px; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.06em; padding: 0 0 8px; border-bottom: 1px solid var(--border-hi); }
 .rule-head span:not(:first-child), .rule-value, .rule-years { text-align: right; }
 .rule-head span:nth-child(3) { text-align: center; }

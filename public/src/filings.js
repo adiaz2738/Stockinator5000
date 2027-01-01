@@ -13,6 +13,11 @@ const REVERSE_PREFILL_KEY = 'reversePrefill';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const NA = 'N/A';
 const NONE_REPORTED = 'None reported';
+const NOT_REPORTED = 'Not reported';
+const NEGATIVE_EQUITY = 'Negative equity';
+const NO_VALUE = new Set([NA, NOT_REPORTED, NEGATIVE_EQUITY]);
+const GROSS_PROFIT_TIP = '“Not reported” means the filing has no gross profit or cost of revenue line.';
+const EQUITY_TIP = '“Negative equity” means liabilities are larger than assets, so the ratio has no meaning. Years of buybacks and dividends can cause it in a profitable company.';
 
 // Last loaded company, so switching tabs doesn't throw the page away.
 let lastLoaded = null;
@@ -115,6 +120,11 @@ function buildRules(m) {
     return { value: years, pass: years <= 4, adj, unconfirmed, reported: isNum(reported) ? reported : null };
   });
 
+  // Why a ratio can't be scored: shown in place of N/A
+  const why = (series, test, note) => series.map((x, i) => (x.value === null && !x.note && test(i) ? { ...x, note } : x));
+  const needsGrossProfit = (series) => why(series, (i) => !isNum(r.grossProfit[i]), NOT_REPORTED);
+  const needsEquity = (series) => why(series, (i) => isNum(r.equity[i]) && r.equity[i] <= 0, NEGATIVE_EQUITY);
+
   const epsGrowth = yearly(d.epsGrowth, (g) => g > 0);
   // Any loss year (EPS of zero or less) in the window fails the consistency rule outright
   const lossYears = m.years.filter((_, i) => isNum(r.epsDiluted[i]) && r.epsDiluted[i] <= 0);
@@ -133,7 +143,7 @@ function buildRules(m) {
     return {
       core: [
         { label: 'Return on assets ≥ 1%', fmt: fmtPct2, tip: 'Net income ÷ year-end total assets. 1% is the usual mark of a well-run bank. Far above 2% can mean risky lending.', series: yearly(b.roa, (v) => v >= 0.01) },
-        { label: 'ROE ≥ 10%', fmt: fmtPct, tip: 'Net income ÷ shareholders’ equity. Banks rarely reach the 25% used for other companies without heavy leverage.', series: yearly(d.roe, (v) => v >= 0.1) },
+        { label: 'ROE ≥ 10%', fmt: fmtPct, tip: 'Net income ÷ shareholders’ equity. Banks rarely reach the 25% used for other companies without heavy leverage.', series: needsEquity(yearly(d.roe, (v) => v >= 0.1)) },
         { label: 'Overhead ≤ 60% of revenue', fmt: fmtPct, tip: 'The efficiency ratio: noninterest expense ÷ (net interest income + noninterest income). Lower is better.', series: yearly(b.efficiency, (v) => v <= 0.6) },
         { label: 'Equity ≥ 8% of assets', fmt: fmtPct, tip: 'Shareholders’ equity ÷ total assets: the cushion against loan losses. This takes the place of debt-to-equity.', series: yearly(b.equityToAssets, (v) => v >= 0.08) },
         { label: 'Loans ≤ 100% of deposits', fmt: fmtPct, tip: 'Above 100% the bank lends out more than its customers deposit and has to borrow the rest.', series: yearly(b.loansToDeposits, (v) => v <= 1) },
@@ -149,23 +159,23 @@ function buildRules(m) {
   }
 
   const core = [
-    { label: 'Gross margin ≥ 40%', fmt: fmtPct, series: yearly(d.grossMargin, (v) => v >= 0.4) },
+    { label: 'Gross margin ≥ 40%', fmt: fmtPct, tip: GROSS_PROFIT_TIP, series: needsGrossProfit(yearly(d.grossMargin, (v) => v >= 0.4)) },
     { label: 'Net margin ≥ 20%', fmt: fmtPct, tip: EX_GAINS_TIP, series: yearlyEx(d.netMargin, d.netMarginExGains, (v) => v >= 0.2, m.gainStatus) },
-    { label: 'SG&A ≤ 30% of gross profit', fmt: fmtPct, series: yearly(d.sgaPctGrossProfit, (v) => v <= 0.3) },
+    { label: 'SG&A ≤ 30% of gross profit', fmt: fmtPct, tip: GROSS_PROFIT_TIP, series: needsGrossProfit(yearly(d.sgaPctGrossProfit, (v) => v <= 0.3)) },
     { label: 'Interest ≤ 15% of operating income', fmt: fmtPct, series: yearly(d.interestPctOperatingIncome, (v) => v <= 0.15) },
-    { label: 'Debt-to-equity ≤ 0.80', fmt: fmtRatio, series: yearly(d.debtToEquity, (v) => v <= 0.8) },
+    { label: 'Debt-to-equity ≤ 0.80', fmt: fmtRatio, tip: EQUITY_TIP, series: needsEquity(yearly(d.debtToEquity, (v) => v <= 0.8)) },
     { label: 'Long-term debt ≤ 4 years of earnings', fmt: fmtYears, tip: `Uses total debt (long-term debt plus the current portion, when reported) divided by earnings. ${EX_GAINS_TIP}`, series: ltDebtYears },
     { label: 'Consistent EPS growth', fmt: fmtPct, series: epsGrowth, consistency: true, override: epsOverride, tip: epsOverride?.tip },
   ];
   const buffett = [
-    { label: 'Depreciation ≤ 10% of gross profit', fmt: fmtPct, tip: 'Mary Buffett: companies with a durable advantage spend little on depreciation relative to gross profit (Coca-Cola ~6%, P&G ~8%).', series: yearly(d.depPctGrossProfit || [], (v) => v <= 0.1) },
+    { label: 'Depreciation ≤ 10% of gross profit', fmt: fmtPct, tip: 'Mary Buffett: companies with a durable advantage spend little on depreciation relative to gross profit (Coca-Cola ~6%, P&G ~8%).', series: needsGrossProfit(yearly(d.depPctGrossProfit || [], (v) => v <= 0.1)) },
     { label: 'Capex ≤ 50% of net income', fmt: fmtPct, tip: 'Mary Buffett: capex under 25% of net income is excellent, under 50% is good. A loss year counts as a fail.', series: (d.capexPctNetIncome || []).map((v, i) => (isNum(v) ? { value: v, pass: v <= 0.5 } : isNum(r.netIncome[i]) && r.netIncome[i] <= 0 && isNum(r.capex[i]) ? { value: null, pass: false, note: 'Loss' } : { value: null, pass: null })) },
     { label: 'Share count not rising', fmt: fmtPct, consistency: true, tip: 'Diluted shares flat or falling year over year in at least 75% of years. Buybacks shrink the count; heavy stock pay grows it.', series: yearly(d.sharesChange || [], (v) => v <= 0.005) },
-    { label: 'R&D % of gross profit (informational)', fmt: fmtPct, info: true, series: (d.rndPctGrossProfit || []).map((value) => ({ value: isNum(value) ? value : null, pass: null })) },
+    { label: 'R&D % of gross profit (informational)', fmt: fmtPct, info: true, series: needsGrossProfit((d.rndPctGrossProfit || []).map((value) => ({ value: isNum(value) ? value : null, pass: null }))) },
   ];
   const optional = [
     { label: 'Operating margin (informational)', fmt: fmtPct, info: true, series: d.operatingMargin.map((value) => ({ value: isNum(value) ? value : null, pass: null })) },
-    { label: 'ROE ≥ 25%', fmt: fmtPct, tip: EX_GAINS_TIP, series: yearlyEx(d.roe, d.roeExGains, (v) => v >= 0.25, m.gainStatus) },
+    { label: 'ROE ≥ 25%', fmt: fmtPct, tip: `${EX_GAINS_TIP} ${EQUITY_TIP}`, series: needsEquity(yearlyEx(d.roe, d.roeExGains, (v) => v >= 0.25, m.gainStatus)) },
     { label: 'Current ratio > 1', fmt: fmtRatio, series: yearly(d.currentRatio, (v) => v > 1) },
     { label: 'Retained earnings rising', fmt: (v) => fmtCompact(v, m.currency), series: reRising, consistency: true },
   ];
@@ -196,7 +206,7 @@ function pill(pass) {
 function infoRow(rule) {
   const pts = rule.series.map((s, i) => ({ v: s.value, i })).filter((p) => isNum(p.v));
   const latest = rule.series[rule.series.length - 1];
-  const latestText = latest && isNum(latest.value) ? rule.fmt(latest.value) : NA;
+  const latestText = latest && isNum(latest.value) ? rule.fmt(latest.value) : latest?.note ?? NA;
   let trend = NA;
   if (pts.length >= 2) {
     const first = pts[0];
@@ -208,7 +218,7 @@ function infoRow(rule) {
   }
   return el('div', { class: 'rule-row' }, [
     el('div', { class: 'rule-label', text: rule.label, attrs: { title: 'No pass/fail threshold: shown for context only' } }),
-    el('div', { class: `rule-value mono${latestText === NA ? ' na' : ''}`, text: latestText }),
+    el('div', { class: `rule-value mono${NO_VALUE.has(latestText) ? ' na' : ''}`, text: latestText }),
     el('span', { class: 'pill pill-na', text: 'INFO' }),
     el('div', { class: 'rule-years mono', text: trend }),
   ]);
@@ -220,7 +230,7 @@ function ruleRow(rule) {
   const latestText = ev.latest?.note ?? (ev.latest && isNum(ev.latest.value) ? rule.fmt(ev.latest.value) : NA);
   // When the judged figure is the ex-gains one, say so and show the as-reported figure underneath
   const adj = ev.latest?.adj === true && !ev.latest.note;
-  const valueCell = el('div', { class: `rule-value mono${latestText === NA ? ' na' : ''}` }, [
+  const valueCell = el('div', { class: `rule-value mono${NO_VALUE.has(latestText) ? ' na' : ''}` }, [
     adj ? `${latestText} ex-gains` : latestText,
     adj ? el('div', { class: 'rule-sub', text: `${isNum(ev.latest.reported) ? rule.fmt(ev.latest.reported) : NA} as reported` }) : null,
     ev.latest?.unconfirmed && !adj ? el('div', { class: 'rule-sub', text: UNCONFIRMED_NOTE, attrs: { title: 'Gain/loss tag found but not confirmed by the as-filed statement' } }) : null,
